@@ -7,7 +7,9 @@
     lane 3  i2c_master  SDA = P10 (uio[2]), SCL = P11 (uio[3]), open drain, 100 kHz
 
 The four .vasm files are concatenated and assembled as one source (vasm
-assembles one file into one image; programs are laid out back to back). Each
+assembles one file into one image; programs are laid out back to back) and
+together fit the 32-word IMEM (spec 1, v1.5): 4 + 8 + 8 + 9 = 29 words
+(tdc_stream would need a fifth lane; it is covered by test_tdc). Each
 protocol keeps the checks of its own test module; one host SPI port serves
 all four (a lock serialises the transactions).
 
@@ -24,11 +26,12 @@ from models.pins import PortBit, SignalBit, UioBus, UioPushPull
 from models.spi import SpiTarget
 from models.uart import UartSink, UartSource
 from proto_common import EdgeRecorder, Stopwatch, assemble, bringup, lane_clkdiv, read_program, wait_ns
-from test_proto_i2c import OpenDrainMonitor, i2c_run, read_cmds, write_cmds
+from test_proto_i2c import OpenDrainMonitor, check_read_resp, check_write_resp, i2c_run, read_cmds, write_cmds
 from test_proto_spi import check_sck, run_spi
 from test_proto_uart import check_tx_frames, feed_tx, frame_ns, rx_bytes, rx_stream
 
 SEED = 0xC0C0
+IMEM_DEPTH = 32                  # spec 1 (v1.5)
 BAUD = 115200
 SPI_CLKDIV = 4
 I2C_SDA = 10                     # P10 = uio[2], SCL = P11 = uio[3]
@@ -74,8 +77,8 @@ async def test_all_four_concurrent(dut):
 
     img = combined_image()
     n_words = len(img["imem"])
-    dut._log.info(f"combined image: {n_words} IMEM words of 64, enable_mask=0x{img['enable_mask']:X}")
-    assert n_words <= 64 and img["enable_mask"] == 0xF
+    dut._log.info(f"combined image: {n_words} IMEM words of {IMEM_DEPTH}, enable_mask=0x{img['enable_mask']:X}")
+    assert n_words <= IMEM_DEPTH and img["enable_mask"] == 0xF
 
     # models (UART TX sink and I2C target before load: their lines idle high
     # through the pull-up / are only sampled after the first 1)
@@ -141,8 +144,8 @@ async def test_all_four_concurrent(dut):
     f_sck = check_sck(sck, SPI_CLKDIV, 0, trs)
 
     acks, resp = res["i2c"]
-    assert acks == [0] * (2 + len(i2c_data)), f"I2C write ACKs {acks}"
-    assert resp[:3] == [0, 0, 0] and [w & 0xFF for w in resp[3:]] == i2c_data, f"I2C read {resp}"
+    check_write_resp(acks, [I2C_ADDR << 1, 0x08] + i2c_data, [0] * (2 + len(i2c_data)), "I2C write: ")
+    check_read_resp(resp, I2C_ADDR, 0x08, i2c_data, "I2C read: ")
     assert not i2c.errors, "I2cTarget errors:\n  " + "\n  ".join(i2c.errors[:20])
     assert [e[0] for e in i2c.events] == ["S", "P", "S", "Sr", "P"], i2c.events
     assert not odm.errors, odm.errors[:10]
