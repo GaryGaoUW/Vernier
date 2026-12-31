@@ -334,7 +334,7 @@ def _cal_programs():
     a.place(0, 0, ["set pins, 1", "set pins, 0 [2]", "set pins, 1 [5]", "set pins, 0"],
             LaneCfg(set_count=1))
     b = Program("cal_b")
-    b.place(3, 48, ["set pindirs, 31", "set pins, 5 [1]", "set pins, 10", "set pins, 0 [3]"],
+    b.place(3, 24, ["set pindirs, 31", "set pins, 5 [1]", "set pins, 10", "set pins, 0 [3]"],
             LaneCfg(set_base=10, set_count=5, clkdiv_int=1, clkdiv_frac=128))
     b.globals_[R_OWNER_HI] = 0xFFFF
     return [a, b]
