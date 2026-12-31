@@ -44,6 +44,7 @@ while [ $# -gt 0 ]; do
     --core-area) CORE_AREA="$2"; shift 2 ;;
     --nofsm) SYNTH_OPTS="$SYNTH_OPTS -nofsm"; shift ;;
     --strategy) STRATEGY="$2"; shift 2 ;;
+    --noshare) SYNTH_OPTS="$SYNTH_OPTS -noshare"; shift ;;
     -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 64 ;;
     *) FILES+=("$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"); shift ;;
@@ -63,6 +64,9 @@ PERIOD_PS=$("$PYTHON" -c "import json;print(int(round(float(json.load(open('$ROO
 if [ -z "$STRATEGY" ]; then
   STRATEGY=$("$PYTHON" -c "import json;print(json.load(open('$ROOT/src/config.json')).get('SYNTH_STRATEGY','DELAY 4'))")
 fi
+# Mirror SYNTH_SHARE_RESOURCES from src/config.json (LibreLane default: true).
+SHARE=$("$PYTHON" -c "import json;print(int(bool(json.load(open('$ROOT/src/config.json')).get('SYNTH_SHARE_RESOURCES',1))))")
+if [ "$SHARE" = 0 ] && [[ "$SYNTH_OPTS" != *-noshare* ]]; then SYNTH_OPTS="$SYNTH_OPTS -noshare"; fi
 ABC_SCRIPT="$ROOT/scripts/abc/${STRATEGY// /_}.abc"
 [ -f "$ABC_SCRIPT" ] || { echo "no ABC script for strategy '$STRATEGY' ($ABC_SCRIPT)" >&2; exit 64; }
 ABC_CMD="abc -liberty $LIB -script $ABC_SCRIPT"
