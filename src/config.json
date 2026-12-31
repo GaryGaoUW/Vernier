@@ -36,6 +36,16 @@
   "//": "Vernier: no resource sharing (it merges the 4 lanes' shifters into one chained path, 19 ns -> 7 ns)",
   "SYNTH_SHARE_RESOURCES": false,
 
+  "//": "Vernier: timing closure. Run 3 met setup after CTS (typ +8.6 ns) but lost it after",
+  "//": "routing (typ -0.03, slow -12.2 ns): min-size gates drove 1.5-2 mm wires (0.3 pF,",
+  "//": "7.8 ns slew) that only got real parasitics after routing. Repair again after GRT,",
+  "//": "buffer long wires early, and place timing-driven.",
+  "RUN_POST_GRT_DESIGN_REPAIR": true,
+  "RUN_POST_GRT_RESIZER_TIMING": true,
+  "DESIGN_REPAIR_MAX_WIRE_LENGTH": 500,
+  "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 500,
+  "PL_TIMING_DRIVEN": true,
+
   "//": "Vernier: custom SDC (base.sdc + false paths through the delay lines)",
   "PNR_SDC_FILE": "dir::vernier.sdc",
   "SIGNOFF_SDC_FILE": "dir::vernier.sdc",
