@@ -24,7 +24,7 @@ module vn_lane #(
     input  wire [   15:0] cfg_wdata,
     input  wire [    3:0] cfg_raddr,
     output reg  [   15:0] cfg_rdata,
-    // instruction memory read port
+    // instruction memory read port (address = next PC; see the prefetch register)
     output wire [PCW-1:0] imem_addr,
     input  wire [   19:0] imem_data,
     // shared resources
@@ -132,7 +132,13 @@ module vn_lane #(
   reg forced_pend;
   reg [19:0] forced_word;
 
-  assign imem_addr = pc;
+  // Prefetch: `ir` always holds IMEM[pc]. It is loaded every cycle from the
+  // address the PC takes at the next edge (pc_d), so the IMEM read mux and the
+  // execute logic sit in different clock cycles. Architecturally invisible,
+  // except that a host IMEM write reaches a lane one cycle later (spec §12).
+  reg  [   19:0] ir;
+  wire [PCW-1:0] pc_d;
+  assign imem_addr = pc_d;
 
   // ---------------------------------------------------------------------------
   // FIFOs
@@ -181,7 +187,7 @@ module vn_lane #(
   wire exec_norm = !forced_pend && !restart && div_tick && !halted && (delay == 5'd0);
   wire dec_delay = !forced_pend && !restart && div_tick && !halted && (delay != 5'd0);
   wire exec = exec_forced || exec_norm;
-  wire [19:0] w = exec_forced ? forced_word : imem_data;
+  wire [19:0] w = exec_forced ? forced_word : ir;
 
   wire [3:0] op = w[19:16];
   wire [4:0] sdf = w[15:11];
@@ -537,6 +543,10 @@ module vn_lane #(
   // Sequential
   // ---------------------------------------------------------------------------
   wire commit = exec && legal && !stall;
+  assign pc_d = restart ? start_pc :
+                (exec && legal && commit && wr_pc) ? new_pc :
+                (exec && legal && commit && exec_norm) ? ((pc == wrap_top) ? wrap_bottom : pc + 1'b1) :
+                pc;
   wire side_apply = exec && legal && side_valid && !(exec_forced && stall);
   wire [15:0] po_instr = commit ? ((pin_out & ~po_mask) | po_val) : pin_out;
   wire [15:0] pd_instr = commit ? ((pin_dir & ~pd_mask) | pd_val) : pin_dir;
@@ -581,6 +591,7 @@ module vn_lane #(
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       pc       <= {PCW{1'b0}};
+      ir       <= 20'd0;
       x        <= 16'd0;
       y        <= 16'd0;
       isr      <= 16'd0;
@@ -597,6 +608,8 @@ module vn_lane #(
       halt_evt <= 1'b0;
     end else begin
       halt_evt <= 1'b0;
+      pc       <= pc_d;
+      ir       <= imem_data;
 
       // divider
       if (div_rst || restart) div_acc <= 25'd0;
@@ -607,7 +620,6 @@ module vn_lane #(
       pin_dir <= side_to_dir ? ((pd_instr & ~side_mask) | side_val) : pd_instr;
 
       if (restart) begin
-        pc      <= start_pc;
         isr     <= 16'd0;
         isr_cnt <= 5'd0;
         osr     <= 16'd0;
@@ -630,8 +642,6 @@ module vn_lane #(
           isr_cnt <= n_isr_cnt;
           osr_cnt <= n_osr_cnt;
           if (exec_norm) delay <= dly_field;
-          if (wr_pc) pc <= new_pc;
-          else if (exec_norm) pc <= (pc == wrap_top) ? wrap_bottom : pc + 1'b1;
         end
       end else if (dec_delay) begin
         delay <= delay - 5'd1;
