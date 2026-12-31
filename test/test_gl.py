@@ -9,12 +9,15 @@ Fine TDC codes are not checked here: gate-level models have zero delay, so the
 whole delay line switches at once (the event must report `nofine`).
 """
 
+import random
+
 import cocotb
 from cocotb.triggers import with_timeout
 
 from models.uart import UartSink
 from models.pins import SignalBit
 from proto_common import assemble, bringup, wait_ns
+from vernier import trace as T
 
 
 @cocotb.test()
@@ -22,9 +25,12 @@ async def test_gl_id_and_imem(dut):
     h = await bringup(dut)
     d = h.d
     assert await d.read1(0x00) == 0x5601
-    words = [(0x9A5C3 * (i + 1)) & 0xFFFFF for i in range(16)]
-    await d.write_imem(40, words)
-    assert await d.read_imem(40, 16) == words
+    # IMEM is write-only (spec v1.5): check by execution. 16 words written from
+    # address 24 wrap to 0..7; the last one jumps back to 24, START = 24.
+    words = T.WordGen(random.Random(0x6105)).words(24, 15) + [T.encode("jmp", 0x15, 24)]
+    await d.write_imem(24, words)
+    await T.run(dut, d, {(24 + i) % 32: w for i, w in enumerate(words)}, start=24, steps=20,
+                what="GL IMEM")
     await d.write_reg(0x14, [0x2000])
     assert await d.read1(0x14) == 0x2000
 
