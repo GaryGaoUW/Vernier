@@ -4,6 +4,11 @@ on:
   # GDS takes ~1 h per run: only build on main (integration) or on demand.
   push:
     branches: [main]
+    # Only hardware changes need a new GDS; run it by hand for anything else.
+    paths:
+      - "src/**"
+      - "info.yaml"
+      - ".github/workflows/gds.yaml"
   workflow_dispatch:
 
 jobs:
