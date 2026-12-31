@@ -72,12 +72,6 @@ class Device:
             data += w.to_bytes(3, "big")
         await self.transaction(R.CMD_WRITE_IMEM, addr, bytes(data))
 
-    async def read_imem(self, addr: int, n: int) -> List[int]:
-        """Returns the raw 24-bit words (bits [23:20] should read 0)."""
-        _check_range("addr", addr, 0, R.IMEM_DEPTH - 1)
-        rx = await self.transaction(R.CMD_READ_IMEM, addr, nread=3 * n)
-        return [int.from_bytes(rx[3 * i:3 * i + 3], "big") for i in range(n)]
-
     # ---- registers -------------------------------------------------------
     async def write_reg(self, addr: int, values) -> None:
         if isinstance(values, int):

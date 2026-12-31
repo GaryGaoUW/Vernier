@@ -21,8 +21,20 @@ def dev(responses=None):
 # Commands
 # --------------------------------------------------------------------------
 def test_command_codes():
-    assert (R.CMD_WRITE_IMEM, R.CMD_READ_IMEM, R.CMD_WRITE_REG, R.CMD_READ_REG,
-            R.CMD_TXF_WRITE, R.CMD_RXF_READ, R.CMD_TDC_SNAPSHOT) == (1, 2, 3, 4, 5, 6, 7)
+    assert (R.CMD_WRITE_IMEM, R.CMD_WRITE_REG, R.CMD_READ_REG,
+            R.CMD_TXF_WRITE, R.CMD_RXF_READ, R.CMD_TDC_SNAPSHOT) == (1, 3, 4, 5, 6, 7)
+
+
+def test_read_imem_removed():
+    """Spec v1.5: READ_IMEM (0x02) no longer exists."""
+    assert not hasattr(R, "CMD_READ_IMEM")
+    assert not hasattr(Device, "read_imem")
+    cmds = {v for k, v in vars(R).items() if k.startswith("CMD_")}
+    assert 0x02 not in cmds
+
+
+def test_imem_depth():
+    assert R.IMEM_DEPTH == 32
 
 
 def test_write_imem_bytes():
@@ -39,16 +51,15 @@ def test_write_imem_rejects_wide_word_and_bad_addr():
     with pytest.raises(ValueError):
         run(d.write_imem(0, [1 << 20]))
     with pytest.raises(ValueError):
-        run(d.write_imem(64, [0]))
+        run(d.write_imem(32, [0]))
     with pytest.raises(ValueError):
         run(d.write_imem(0, [-1]))
 
 
-def test_read_imem_bytes_and_parse():
-    d, t = dev([bytes([0, 0, 0x0A, 0xBC, 0xDE, 0x01, 0x23, 0x45])])
-    words = run(d.read_imem(62, 2))
-    assert t.transactions == [bytes([0x02, 62]) + bytes(6)]
-    assert words == [0x0ABCDE, 0x012345]
+def test_write_imem_top_address():
+    d, t = dev()
+    run(d.write_imem(31, [0x12345, 0x00007]))  # second word wraps to 0 in hardware
+    assert t.transactions == [bytes([0x01, 31, 0x01, 0x23, 0x45, 0x00, 0x00, 0x07])]
 
 
 def test_write_reg_bytes():
@@ -127,6 +138,16 @@ def test_load_order_and_bytes():
         bytes([0x03, 0x01, 0x00, 0x50]),                          # RESTART lanes 0,2
         bytes([0x03, 0x01, 0x00, 0x05]),                          # CTRL.EN <- mask
     ]
+
+
+def test_load_rejects_imem_addr_out_of_range():
+    """IMEM addresses >= 32 are rejected before anything is sent."""
+    from vernier import ImageError
+    d, t = dev()
+    with pytest.raises(ImageError, match=r"imem\[1\].addr"):
+        run(d.load({"imem": [{"addr": 0, "word": 1}, {"addr": 32, "word": 2}],
+                    "regs": [], "enable_mask": 0}))
+    assert t.transactions == []
 
 
 def test_load_preserves_register_order():

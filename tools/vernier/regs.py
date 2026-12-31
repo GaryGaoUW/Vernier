@@ -27,7 +27,7 @@ from typing import Dict, List, Tuple
 # ---------------------------------------------------------------------------
 # Global parameters (spec section 1)
 # ---------------------------------------------------------------------------
-IMEM_DEPTH = 64
+IMEM_DEPTH = 32  # spec v1.5 (5-bit PC)
 IMEM_WORD_BITS = 20
 NLANES = 4
 FIFO_DEPTH = 4
@@ -46,7 +46,7 @@ TDC_STRIDE = 0x08
 # Host port commands (spec section 2)
 # ---------------------------------------------------------------------------
 CMD_WRITE_IMEM = 0x01
-CMD_READ_IMEM = 0x02
+# 0x02 (READ_IMEM) was removed in spec v1.5; it is now an unknown command.
 CMD_WRITE_REG = 0x03
 CMD_READ_REG = 0x04
 CMD_TXF_WRITE = 0x05
@@ -179,7 +179,7 @@ LANE_REGS: Tuple[Register, ...] = (
     Register("CLKDIV_INT", 0x0, (_F("INT", 0, 16, "RW", 1),)),
     Register("CLKDIV_FRAC", 0x1, (_F("FRAC", 0, 8, "RW"),)),
     Register("EXECCTRL", 0x2, (
-        _F("WRAP_TOP", 0, 6, "RW", 63),
+        _F("WRAP_TOP", 0, 6, "RW", 31),
         _F("WRAP_BOTTOM", 6, 6, "RW"),
         _F("JMP_PIN", 12, 4, "RW"),
     )),
@@ -204,9 +204,9 @@ LANE_REGS: Tuple[Register, ...] = (
         _F("SIDE_BASE", 4, 4, "RW"),
         _F("SIDE_COUNT", 8, 3, "RW"),
     )),
-    Register("START", 0x6, (_F("START", 0, 6, "RW"),)),
+    Register("START", 0x6, (_F("START", 0, 5, "RW"),)),
     Register("PC", 0x7, (
-        _F("PC", 0, 6, "R"),
+        _F("PC", 0, 5, "R"),
         _F("STALLED", 8, 1, "R"),
         _F("HALTED", 9, 1, "R"),
     )),

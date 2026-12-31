@@ -59,6 +59,8 @@ def test_meta_allowed():
     (lambda d: d.update(imem={}), "list"),
     (lambda d: d.update(regs={}), "list"),
     (lambda d: d.update(meta=[]), "meta"),
+    (lambda d: d["imem"].append({"addr": 32, "word": 0}), r"imem\[1\].addr"),
+    (lambda d: d["imem"].append({"addr": 63, "word": 0}), r"imem\[1\].addr"),
     (lambda d: d["imem"].append({"addr": 64, "word": 0}), r"imem\[1\].addr"),
     (lambda d: d["imem"].append({"addr": -1, "word": 0}), r"imem\[1\].addr"),
     (lambda d: d["imem"].append({"addr": 1, "word": 1 << 20}), r"imem\[1\].word"),
@@ -85,6 +87,12 @@ def test_invalid(mutate, msg):
     mutate(d)
     with pytest.raises(ImageError, match=msg):
         validate(d)
+
+
+def test_imem_top_address_valid():
+    d = good()
+    d["imem"].append({"addr": R.IMEM_DEPTH - 1, "word": 1})
+    assert validate(d).imem[-1] == (31, 1)
 
 
 def test_not_an_object():

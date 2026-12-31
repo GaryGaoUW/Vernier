@@ -1,4 +1,4 @@
-"""Register table vs. docs/spec.md section 3 (v1.1)."""
+"""Register table vs. docs/spec.md section 3 (v1.5)."""
 
 from vernier import regs as R
 
@@ -27,7 +27,7 @@ def test_reset_values():
     assert R.reg("ID").reg.reset == 0x5601
     assert R.reg("FSTAT").reg.reset == 0x0F00
     assert R.reg("LANE0_CLKDIV_INT").reg.reset == 1
-    assert R.reg("LANE3_EXECCTRL").reg.reset == 63
+    assert R.reg("LANE3_EXECCTRL").reg.reset == 31
     assert R.reg("TDC1_TCTRL").reg.reset == 0x0700
     assert R.reg("TDC0_WINDOW").reg.reset == 383
     assert R.reg("CTRL").reg.reset == 0
@@ -46,6 +46,11 @@ def test_masks():
     assert R.reg("LANE0_INSTR_LO").reg.read_mask == 0
     assert R.reg("TDC0_TCTRL").reg.rw_mask == 0x07FF
     assert R.LANE_SHIFTCTRL_PULL_THR_MASK == 0x3E00
+    # spec v1.5: START and PC are 5 bits; WRAP fields stay 6 bits (read back as written)
+    assert R.reg("LANE0_START").reg.rw_mask == 0x001F
+    assert R.reg("LANE0_PC").reg.read_mask == 0x031F
+    assert R.LANE_PC_PC_MASK == 0x001F
+    assert R.reg("LANE0_EXECCTRL").reg.rw_mask == 0xFFFF
 
 
 def test_unmapped():
