@@ -31,6 +31,13 @@
   "//": "https://tinytapeout.com/faq/#how-can-i-map-an-additional-external-clock-to-one-of-the-gpios",
   "CLOCK_PORT": "clk",
 
+  "//": "Vernier: custom SDC (base.sdc + false paths through the delay lines)",
+  "PNR_SDC_FILE": "dir::vernier.sdc",
+  "SIGNOFF_SDC_FILE": "dir::vernier.sdc",
+
+  "//": "Vernier: never resize/buffer the TDC, FDLY and ring-oscillator cells and nets",
+  "RSZ_DONT_TOUCH_RX": ".*(tdc_b|fdly_b|ro_nand|ro_s|ro_n|ro_out).*",
+
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
