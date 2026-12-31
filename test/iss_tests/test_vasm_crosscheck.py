@@ -39,7 +39,7 @@ def test_all_canonical_instructions_match():
                 continue  # vasm rejects unused idx bits (stricter, not a mismatch)
             assert _vasm_word(f".program p\n{t}\n") == w, t
             n += 1
-    assert n > 1300
+    assert n > 1100  # v1.5: 32 jump targets -> 1145 canonical words
 
 
 @pytest.mark.parametrize("cnt,opt", [(c, o) for c in range(6) for o in (False, True)

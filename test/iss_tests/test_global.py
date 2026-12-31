@@ -55,7 +55,7 @@ def test_reset_values_and_readback():
     assert v.read_reg(R_ID) == 0x5601
     assert v.read_reg(R_FSTAT) == 0x0F00
     b = lane_base(1)
-    assert [v.read_reg(b + i) for i in range(12)] == [1, 0, 63, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    assert [v.read_reg(b + i) for i in range(12)] == [1, 0, 31, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     assert v.read_reg(tdc_base(0) + T_TCTRL) == 0x0700
     assert v.read_reg(tdc_base(1) + T_WINDOW) == 383
     assert v.read_reg(0x0A) == 0 and v.read_reg(0xFF) == 0 and v.read_reg(0x1C) == 0
@@ -74,7 +74,9 @@ def test_register_masks():
     v.write_reg(tdc_base(0) + T_TCTRL, 0xFFFF)
     v.step()
     got = [v.read_reg(b + i) for i in range(12)]
-    assert got[:7] == [0xFFFF, 0xFF, 0xFFFF, 0xFFFF, 0xFFFF, 0x7FF, 0x3F]
+    # EXECCTRL reads back all bits (6-bit WRAP fields); START is 5 bits (v1.5)
+    assert got[:7] == [0xFFFF, 0xFF, 0xFFFF, 0xFFFF, 0xFFFF, 0x7FF, 0x1F]
+    assert got[7] & 0x1F == got[7] & 0xFF  # PC field is 5 bits
     assert got[8] == 0xF and got[9] == 0
     assert v.read_reg(R_CTRL) == 3  # W1P fields read 0
     assert v.read_reg(R_FDLY) == 0x81FF and v.read_reg(R_EVT) == 0xFF

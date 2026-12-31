@@ -9,7 +9,7 @@ from iss.isa import EncodeError, asm, disasm, sidedelay
 KNOWN = [
     ("jmp 5", 0x00005),
     ("jmp x--, 5", 0x00205),
-    ("jmp !osre, 63", 0x0073F),
+    ("jmp !osre, 31", 0x0071F),
     ("jmp pin, 1", 0x00601),
     ("wait 1 gpio 3", 0x10403),
     ("wait 0 pin 15", 0x1008F),
@@ -57,6 +57,14 @@ def test_structured_encoders():
     assert isa.encode("in", "x", 16) == 0x20100  # n=16 encoded as 0
     assert isa.encode("mov", "x", "osr", op="~") == 0x50146
     assert isa.encode("evt", "set", 3, True) == 0x60203
+
+
+def test_jmp_addr_range():
+    # v1.5: 5-bit PC; addr bit 5 is reserved (encoder never emits it, disasm ignores it)
+    assert asm("jmp 31") == 0x0001F
+    with pytest.raises(EncodeError):
+        asm("jmp 32")
+    assert disasm(0x00025) == "jmp 5"
 
 
 def test_side_delay_fields():

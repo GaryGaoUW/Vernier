@@ -5,7 +5,7 @@ import random
 import pytest
 from helpers import Vernier  # noqa: F401
 
-from iss import isa
+from iss import IMEM_DEPTH, isa
 from iss.programs import DIRECTED, load_into_iss, random_program
 
 
@@ -32,6 +32,7 @@ def _run(p, cycles=None):
 @pytest.mark.parametrize("mk", DIRECTED, ids=lambda f: f.__name__)
 def test_directed_programs_run(mk):
     p = mk()
+    assert all(0 <= a < IMEM_DEPTH for a in p.imem), p.name
     v = _run(p)
     executed = sum(v.lanes[n].executed for n in p.lanes)
     assert executed >= 5, p.listing()
@@ -50,6 +51,7 @@ def test_random_programs_legal_and_active():
     total = 0
     for seed in range(40):
         p = random_program(seed, 500)
+        assert sorted(p.imem) == list(range(IMEM_DEPTH)), seed  # 4 disjoint blocks, 32 words
         for a, w in p.imem.items():
             assert not isa.is_illegal(w), (seed, a)
         v = _run(p)

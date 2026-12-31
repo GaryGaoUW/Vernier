@@ -173,7 +173,7 @@ def test_side_count_clamped_to_5():
 
 def test_wrap():
     cfg = LaneCfg(wrap_bottom=2, wrap_top=4, start=2)
-    v = boot(["jmp 0", "jmp 0", "add x, 1", "jmp !x, 40", "add y, 1"], cfg)
+    v = boot(["jmp 0", "jmp 0", "add x, 1", "jmp !x, 30", "add y, 1"], cfg)
     pcs = []
     for _ in range(7):
         v.step()
@@ -188,12 +188,40 @@ def test_jmp_taken_at_wrap_top_overrides_wrap():
     assert L(v).pc == 7
 
 
-def test_pc_increment_mod_64():
-    cfg = LaneCfg(wrap_bottom=5, wrap_top=10, start=63)
+def test_pc_increment_mod_32():
+    cfg = LaneCfg(wrap_bottom=5, wrap_top=10, start=31)
     v = boot(None, cfg)
-    v.imem[63] = asm("set x, 1")
+    v.imem[31] = asm("set x, 1")
     v.step()
-    assert L(v).pc == 0
+    assert (L(v).pc, L(v).x) == (0, 1)
+
+
+def test_wrap_fields_use_low_5_bits():
+    # v1.5: WRAP fields are 6 bits in EXECCTRL and read back raw; only [4:0] are used
+    cfg = LaneCfg(wrap_bottom=32 + 1, wrap_top=32 + 2)
+    v = boot(["add x, 1", "add x, 2", "add x, 4", "add x, 8"], cfg)
+    assert v.read_reg(lane_base(0) + 2) == (34 | (33 << 6))
+    pcs = []
+    for _ in range(5):
+        v.step()
+        pcs.append(L(v).pc)
+    assert pcs == [1, 2, 1, 2, 1]
+    assert L(v).x == 1 + 2 + 4 + 2 + 4
+
+
+def test_reset_wrap_top_is_31():
+    v = Vernier()
+    for addr, text in ((30, "set x, 7"), (31, "set y, 1"), (0, "add x, 1")):
+        v.write_imem(addr, asm(text))
+    v.write_reg(lane_base(0) + 6, 30)
+    v.write_reg(R_CTRL, ctrl(en=1, restart=1))
+    v.step()
+    pcs = []
+    for _ in range(3):
+        v.step()
+        pcs.append(L(v).pc)
+    assert pcs == [31, 0, 1]  # PC 31 == WRAP_TOP (reset) -> WRAP_BOTTOM (0)
+    assert (L(v).x, L(v).y) == (8, 1)
 
 
 # ---------------------------------------------------------------- forced (§5.9)

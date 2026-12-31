@@ -39,7 +39,8 @@ def test_jmp_conditions():
         (["set x, 1", "jmp !x, 5"], 2),
         (["set y, 0", "jmp !y, 6"], 6),
         (["set y, 2", "jmp !y, 6"], 2),
-        (["jmp 33"], 33),
+        (["jmp 29"], 29),
+        ([0x00020 | 29], 29),  # reserved addr bit 5 ignored (v1.5)
     ]
     for prog, pc in cases:
         v = boot(prog)
@@ -269,6 +270,12 @@ def test_out_pc_overrides_wrap():
     assert L(v).pc == 9
 
 
+def test_out_pc_uses_low_5_bits():
+    v = boot(["pull block", "out pc, 6"], LaneCfg(out_shr=True), tx=[0x0029])
+    run(v, 2)
+    assert L(v).pc == 9  # d = 0x29 -> d[4:0] (v1.5)
+
+
 def test_out_isr_fdly_null():
     v = boot(["pull block", "out isr, 3", "out fdly, 9", "out null, 4"],
              LaneCfg(out_shr=True), tx=[0xFFFD])
@@ -394,7 +401,7 @@ def test_mov_destinations():
     run(v, 2)
     assert v.fdly == 0x1FF
     v.step()
-    assert L(v).pc == 63
+    assert L(v).pc == 31  # v[4:0] (v1.5)
 
 
 def test_mov_tdc_owner_pops():
