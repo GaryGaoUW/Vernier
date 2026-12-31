@@ -3,7 +3,22 @@
 # Keeps every cache and temp file inside the project (.cache/), uses the
 # project venv, and defines ROOT.
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Locate this file in bash and zsh (BASH_SOURCE is empty when zsh sources it;
+# eval keeps the zsh-only syntax away from the bash parser).
+if [ -n "${BASH_VERSION:-}" ]; then
+  _vn_src="${BASH_SOURCE[0]}"
+elif [ -n "${ZSH_VERSION:-}" ]; then
+  eval '_vn_src="${(%):-%x}"'
+else
+  _vn_src="$0"
+fi
+ROOT="$(cd "$(dirname "$_vn_src")/.." && pwd)"
+unset _vn_src
+# Never create caches outside the project: refuse if ROOT is not the project.
+if [ ! -f "$ROOT/info.yaml" ] || [ ! -d "$ROOT/scripts" ]; then
+  echo "env.sh: could not locate the project root (got '$ROOT')" >&2
+  return 1 2>/dev/null || exit 1
+fi
 export ROOT
 
 export CACHE_DIR="$ROOT/.cache"
