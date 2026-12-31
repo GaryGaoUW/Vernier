@@ -11,7 +11,7 @@
  *
  * RTL simulation (define VERNIER_BEHAV): behavioural transport delays.
  *   +vn_dnl        randomise each tap delay to 70..130 % of nominal
- *   +vn_seed=<n>   seed for the randomisation
+ *                  (Icarus' default $urandom sequence; delays round to 1 ps)
  */
 
 `default_nettype none
@@ -35,7 +35,7 @@ module vn_buf (
 `ifdef VERNIER_BEHAV
   reg  r;
   real d;
-  integer seed, rnd;
+  integer rnd;
   initial begin
     r = 1'b0;
     d = `VN_TAP_PS / 1000.0;
