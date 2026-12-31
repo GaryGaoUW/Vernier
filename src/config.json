@@ -31,6 +31,9 @@
   "//": "https://tinytapeout.com/faq/#how-can-i-map-an-additional-external-clock-to-one-of-the-gpios",
   "CLOCK_PORT": "clk",
 
+  "//": "Vernier: area-oriented synthesis (DELAY 4 buffers/duplicates logic to 90% of the core)",
+  "SYNTH_STRATEGY": "AREA 0",
+
   "//": "Vernier: custom SDC (base.sdc + false paths through the delay lines)",
   "PNR_SDC_FILE": "dir::vernier.sdc",
   "SIGNOFF_SDC_FILE": "dir::vernier.sdc",
