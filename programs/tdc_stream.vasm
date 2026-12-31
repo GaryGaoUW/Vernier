@@ -1,0 +1,18 @@
+; Stream TDC timestamps of channel 0 to the host.
+; Each edge produces two RX FIFO words: coarse (TB), then the fine word
+; {valid, pol, glitch, nofine, 000, fine[8:0]}.
+; The host converts (coarse, fine) to time with tools/calib after calibration.
+.define LANE 0
+.define SRC 8                   ; uio_in[0]
+.define WINDOW 243              ; taps per clock period (from calibration)
+
+.program tdc_stream
+.wrap_target
+    wait 1 tdc 0
+    mov isr, tdcc0
+    push block
+    mov isr, tdcf0              ; pops the event
+    push block
+.wrap
+.lane LANE
+.tdc 0 src=SRC owner=LANE window=WINDOW en=1

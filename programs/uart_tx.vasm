@@ -1,0 +1,17 @@
+; UART transmitter, 8N1, LSB first. 8 lane ticks per bit.
+; Host: push one word per byte (bits [7:0]) into the lane TX FIFO.
+.define BAUD 115200
+.define LANE 0
+.define TX 0                    ; output pin (P0 = uo_out[0])
+
+.program uart_tx
+.side_set 1 opt
+.wrap_target
+    pull block          side 1 [7]  ; idle high / stop bit (8 ticks)
+    set x, 7            side 0 [7]  ; start bit (8 ticks)
+bitloop:
+    out pins, 1                     ; data bit (1 + 7 ticks)
+    jmp x--, bitloop           [6]
+.wrap
+.init nop side 1                ; line idles high from load time
+.lane LANE clkdiv=SYSCLK/(BAUD*8) out_base=TX out_count=1 side_base=TX out_shr=1 owns=TX

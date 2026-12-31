@@ -1,0 +1,75 @@
+; I2C controller (open drain on uio, external pull-ups), standard mode.
+; SDA = P8 (uio[0]), SCL = P9 (uio[1]). A pin is driven low by setting its
+; PINDIR to 1 and released by setting it to 0 (pin_out stays 0).
+; SCL is the side-set (pindirs): side 1 = SCL low, side 0 = SCL released.
+; Clock stretching: every SCL release is a `wait 1 pin 1` that also releases
+; SCL (side-set applies while the wait stalls). The SCL-high time needed by
+; UM10204 (tHIGH, tSU;STA, tSU;STO) is the wait's delay field plus the
+; instructions that follow it, so it is counted from the moment SCL is seen
+; high, and still holds when a target stretches the clock.
+;
+; Host command words (TX FIFO), bits [15:14] = type:
+;   0 START (or repeated START)          word = 0x0000
+;   1 STOP                               word = 0x4000
+;   2 WRITE byte, then read ACK          word = 0x8000 | byte << 6
+;       -> pushes one word: bit 0 = ACK bit as read (0 = ACK)
+;   3 READ byte, then send ACK/NACK      word = 0xC000 | ack << 13  (ack=1: drive ACK)
+;       -> pushes one word: bits [7:0] = byte
+; One lane tick = 1/(8*FSCL) (1.25 us at FSCL = 100 kHz). A data bit takes
+; 9 ticks: SCL low 4 ticks (5.0 us >= tLOW 4.7 us), high 5 ticks, of which at
+; least 4 (5.0 us >= tHIGH 4.0 us) after SCL is seen high. Without stretching
+; f_SCL = FSCL * 8 / 9 (88.9 kHz).
+.define FSCL 100000
+.define LANE 3
+.define SDA 8
+
+.program i2c_master
+.side_set 1 opt pindirs
+.wrap_target
+entry:
+    pull block
+    out x, 2
+    jmp !x, do_start
+    jmp x--, t1
+t1: jmp !x, do_stop
+    jmp x--, t2
+t2: jmp !x, do_write
+do_read:
+    set pindirs, 0      side 1      ; release SDA, SCL low
+    set y, 7            side 1
+rbit:
+    nop                 side 1 [3]  ; SCL low
+    wait 1 pin 1        side 0      ; release SCL, wait for it (clock stretching)
+    in pins, 1          side 0 [1]  ; sample SDA
+    jmp y--, rbit       side 0
+    nop                 side 1 [1]  ; SCL low
+    out pindirs, 1      side 1 [1]  ; SDA = ACK (1 drives low)
+    wait 1 pin 1        side 0 [2]
+    push block          side 0
+    jmp entry           side 1
+do_start:
+    set pindirs, 0      side 1 [1]  ; release SDA while SCL low
+    wait 1 pin 1        side 0 [3]  ; release SCL; tSU;STA
+    set pindirs, 1      side 0 [3]  ; SDA falls while SCL high: START; tHD;STA
+    jmp entry           side 1      ; SCL low
+do_stop:
+    set pindirs, 1      side 1 [1]  ; SDA low, SCL low
+    wait 1 pin 1        side 0 [3]  ; release SCL; tSU;STO
+    set pindirs, 0      side 0 [1]  ; SDA rises while SCL high: STOP
+    jmp entry           side 0
+do_write:
+    mov osr, ~osr       side 1      ; PINDIR = inverted data bit
+    set y, 7            side 1
+wbit:
+    nop                 side 1 [1]  ; SCL low
+    out pindirs, 1      side 1 [1]  ; SDA changes while SCL low
+    wait 1 pin 1        side 0 [2]  ; release SCL, wait for it, hold high
+    jmp y--, wbit       side 0
+    nop                 side 1 [1]  ; SCL low
+    set pindirs, 0      side 1 [1]  ; release SDA for ACK
+    wait 1 pin 1        side 0 [1]
+    in pins, 1          side 0      ; ACK bit
+    push block          side 0
+    jmp entry           side 1
+.wrap
+.lane LANE clkdiv=SYSCLK/(FSCL*8) set_base=SDA set_count=1 out_base=SDA out_count=1 side_base=SDA+1 in_base=SDA owns=SDA,SDA+1

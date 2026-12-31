@@ -1,0 +1,26 @@
+; SPI controller, mode 0 (CPOL=0, CPHA=0), 8-bit frames, MSB first.
+; One SCK period = 4 lane ticks. Host pushes (byte << 8); each frame pushes
+; the received byte in bits [7:0]. CS is asserted per byte.
+; MISO is sampled through the 2-flop input synchroniser, so CLKDIV >= 2.
+.define CLKDIV 4
+.define LANE 2
+.define SCK 1
+.define MOSI 2
+.define CS 3
+.define MISO 9                  ; uio_in[1]
+
+.program spi_master
+.side_set 1
+.wrap_target
+    set pins, 1         side 0  ; CS idle high (also the first instruction after restart)
+    pull block          side 0
+    set pins, 0         side 0  ; CS low
+    set x, 7            side 0
+bitloop:
+    out pins, 1         side 0 [1]  ; SCK low, MOSI changes
+    in pins, 1          side 1      ; SCK rises, sample MISO
+    jmp x--, bitloop    side 1
+    push block          side 0
+.wrap                           ; -> set pins, 1: CS high
+.init set pins, 1 side 0        ; CS high, SCK low from load time
+.lane LANE clkdiv=CLKDIV out_base=MOSI out_count=1 set_base=CS set_count=1 side_base=SCK in_base=MISO owns=SCK,MOSI,CS

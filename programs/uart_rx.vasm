@@ -1,0 +1,26 @@
+; UART receiver, 8N1, LSB first. 8 lane ticks per bit.
+; Each received byte is pushed as one word; the byte is in bits [15:8].
+; Frames with a bad stop bit are discarded.
+.define BAUD 115200
+.define LANE 1
+.define RX 0                    ; input pin (P0 = ui_in[0])
+
+.program uart_rx
+.wrap_target
+start:
+    wait 0 pin 0                ; start bit falling edge
+    set x, 7            [9]     ; to the middle of bit 0: 11 ticks after the detecting tick.
+                                ; The wait sees the edge 2 clk (synchroniser) + 0..1 tick late,
+                                ; so the mean sample point is ~mid-bit. It also keeps one frame
+                                ; at 77 ticks (< 80), so back-to-back frames from a transmitter
+                                ; up to ~3.8 % fast do not accumulate start-detection lag.
+bitloop:
+    in pins, 1
+    jmp x--, bitloop    [6]
+    jmp pin, good_stop
+    wait 1 pin 0                ; framing error: wait for idle, drop the byte
+    jmp start
+good_stop:
+    push block
+.wrap
+.lane LANE clkdiv=SYSCLK/(BAUD*8) in_base=RX jmp_pin=RX in_shr=1
