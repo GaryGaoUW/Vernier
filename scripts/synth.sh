@@ -17,7 +17,7 @@
 # Flow (close to LibreLane's default Yosys synthesis, without its extra passes):
 #   read_liberty -lib (cells as blackboxes, so hand-instantiated cells survive)
 #   -> hierarchy/proc/flatten -> tag hand-instantiated delay cells
-#   -> synth -flatten -> dfflibmap -> abc -liberty -D <CLOCK_PERIOD>
+#   -> synth -flatten -> dfflibmap -> abc with the LibreLane script for --strategy
 #   -> hilomap -> opt_clean -> stat -> write_verilog -> check -assert
 #   (`check` also runs on the elaborated RTL before `synth`, where multiple
 #   drivers are still visible, and on the generic netlist right after `synth`:
@@ -33,6 +33,8 @@ OUT="$ROOT/runs/local"
 LIB="$LIB_TYP"
 CORE_AREA="1.20817e6"
 SYNTH_OPTS=""
+# Default: the SYNTH_STRATEGY from src/config.json (LibreLane default DELAY 4).
+STRATEGY=""
 FILES=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
     --lib) LIB="$2"; shift 2 ;;
     --core-area) CORE_AREA="$2"; shift 2 ;;
     --nofsm) SYNTH_OPTS="$SYNTH_OPTS -nofsm"; shift ;;
+    --strategy) STRATEGY="$2"; shift 2 ;;
     -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 64 ;;
     *) FILES+=("$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"); shift ;;
@@ -56,6 +59,14 @@ rm -f "$OUT"/{synth.v,synth.ys,yosys.log,yosys.stdout,stat.json,stat.txt,check.t
 
 # Clock period (ns) from src/config.json -> ps for abc -D
 PERIOD_PS=$("$PYTHON" -c "import json;print(int(round(float(json.load(open('$ROOT/src/config.json'))['CLOCK_PERIOD'])*1000)))")
+
+if [ -z "$STRATEGY" ]; then
+  STRATEGY=$("$PYTHON" -c "import json;print(json.load(open('$ROOT/src/config.json')).get('SYNTH_STRATEGY','DELAY 4'))")
+fi
+ABC_SCRIPT="$ROOT/scripts/abc/${STRATEGY// /_}.abc"
+[ -f "$ABC_SCRIPT" ] || { echo "no ABC script for strategy '$STRATEGY' ($ABC_SCRIPT)" >&2; exit 64; }
+ABC_CMD="abc -liberty $LIB -script $ABC_SCRIPT"
+echo "synth: strategy $STRATEGY"
 
 HAND_CELLS="t:sg13cmos5l_buf_1 t:sg13cmos5l_dlygate4sd1_1 t:sg13cmos5l_dlygate4sd2_1 t:sg13cmos5l_dlygate4sd3_1"
 
@@ -76,7 +87,7 @@ synth -flatten$SYNTH_OPTS -top $TOP
 check
 tee -q -o $OUT/latch_generic.txt select -count t:\$dlatch t:\$adlatch t:\$dlatchsr t:\$_DLATCH*
 dfflibmap -liberty $LIB
-abc -liberty $LIB -D $PERIOD_PS
+$ABC_CMD
 opt_clean
 hilomap -singleton -hicell sg13cmos5l_tiehi L_HI -locell sg13cmos5l_tielo L_LO
 opt_clean -purge
