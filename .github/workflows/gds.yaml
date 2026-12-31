@@ -1,7 +1,9 @@
 name: gds
 
 on:
+  # GDS takes ~1 h per run: only build on main (integration) or on demand.
   push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
