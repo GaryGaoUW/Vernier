@@ -1,6 +1,6 @@
 # Vernier — Architecture Specification v1
 
-Status: v1.5 (2026-12-31). Changes since v1 are listed in §11. This document is the contract between RTL, the golden
+Status: v1.6 (2026-12-31). Changes since v1 are listed in §11. This document is the contract between RTL, the golden
 model (ISS), the assembler, and all tests. Any behaviour change goes here first.
 Notation: `[a:b]` bit ranges, `0x` hex, all registers 16-bit unless stated.
 
@@ -456,6 +456,9 @@ Implementations: `CocotbTransport` (bit-bangs ui_in[7:5], samples uo_out[7]),
 - v1.2: RXF_READ pops at the first SCK rising edge of a word (was: at load, which
   lost a word at the end of every read). RESTART suppresses execution in its cycle.
   READ_IMEM start address is also taken mod IMEM_DEPTH.
+- v1.6: lane instruction prefetch register (timing: the IMEM read mux and the
+  execute logic are now in different cycles). No architectural change except §12
+  IMEM write visibility.
 - v1.5: IMEM_DEPTH 64 → 32 and READ_IMEM (0x02) removed. The 5-port 64-word IMEM
   was ~1/3 of the chip's routing demand and made detailed routing fail. 0x02 is now an
   unknown command. PC, START, JMP/OUT/MOV PC targets are 5 bits.
@@ -468,6 +471,9 @@ Implementations: `CocotbTransport` (bit-bangs ui_in[7:5], samples uo_out[7]),
 ## 12. Clarifications (binding; confirmed by RTL ↔ ISS lockstep unless marked *ISS only*)
 
 Timing
+- Each lane prefetches IMEM[next PC] into an instruction register every cycle, so an
+  IMEM word written by the host is seen by a lane from one cycle after the write
+  commits. Load programs with the lanes disabled (the loader does).
 - Host register/IMEM write latency: the write commits at the 3rd clock edge after the
   edge that samples SCK=1 on the last bit of the word (K = 3).
 - Lane inputs: a pin change before edge *k* is used by an instruction executing at
