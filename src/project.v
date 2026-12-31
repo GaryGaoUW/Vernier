@@ -21,7 +21,7 @@ module tt_um_garygaouw_vernier (
     input  wire       rst_n     // reset_n - low to reset
 );
 
-  localparam PCW = 6;
+  localparam PCW = 5;  // IMEM_DEPTH = 32 (spec v1.5)
   localparam DEPTH = 1 << PCW;
   localparam NL = 4;
   localparam NTAPS = 384;
@@ -40,9 +40,8 @@ module tt_um_garygaouw_vernier (
   // Host port
   // ---------------------------------------------------------------------------
   wire           imem_we;
-  wire [PCW-1:0] imem_waddr, imem_raddr_h;
+  wire [PCW-1:0] imem_waddr;
   wire [   19:0] imem_wdata;
-  reg  [   19:0] imem_rdata_h;
   wire           reg_we;
   wire [7:0] reg_waddr, reg_raddr;
   wire [15:0] reg_wdata;
@@ -69,8 +68,6 @@ module tt_um_garygaouw_vernier (
       .imem_we   (imem_we),
       .imem_waddr(imem_waddr),
       .imem_wdata(imem_wdata),
-      .imem_raddr(imem_raddr_h),
-      .imem_rdata(imem_rdata_h),
       .reg_we    (reg_we),
       .reg_waddr (reg_waddr),
       .reg_wdata (reg_wdata),
@@ -133,7 +130,6 @@ module tt_um_garygaouw_vernier (
       imem[imem_waddr] <= imem_wdata;
     end
   end
-  always @(*) imem_rdata_h = imem[imem_raddr_h];
 
   // ---------------------------------------------------------------------------
   // TDC wires

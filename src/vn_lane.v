@@ -9,7 +9,7 @@
 `default_nettype none
 
 module vn_lane #(
-    parameter PCW = 6
+    parameter PCW = 5
 ) (
     input  wire           clk,
     input  wire           rst_n,
@@ -67,8 +67,9 @@ module vn_lane #(
   reg [PCW-1:0] start_pc;
   reg [ 3:0] instr_hi;
 
-  wire [5:0] wrap_top = execctrl[5:0];
-  wire [5:0] wrap_bottom = execctrl[11:6];
+  // WRAP fields are 6 bits wide in the register; only the low PCW bits are used.
+  wire [PCW-1:0] wrap_top = execctrl[PCW-1:0];
+  wire [PCW-1:0] wrap_bottom = execctrl[6+PCW-1:6];
   wire [3:0] jmp_pin = execctrl[15:12];
   wire autopush = shiftctrl[0];
   wire autopull = shiftctrl[1];
@@ -546,7 +547,7 @@ module vn_lane #(
     if (!rst_n) begin
       clkdiv_int  <= 16'd1;
       clkdiv_frac <= 8'd0;
-      execctrl    <= {4'd0, 6'd0, 6'd63};
+      execctrl    <= {4'd0, 6'd0, 6'd31};
       shiftctrl   <= 16'd0;
       pinctrl0    <= 16'd0;
       pinctrl1    <= 11'd0;
@@ -658,6 +659,6 @@ module vn_lane #(
     endcase
   end
 
-  wire _unused = &{1'b0, commit_pc, tdc_coarse0[0], 1'b0};
+  wire _unused = &{1'b0, commit_pc, tdc_coarse0[0], w[5], 1'b0};
 
 endmodule

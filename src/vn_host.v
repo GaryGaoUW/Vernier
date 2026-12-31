@@ -10,7 +10,7 @@
 `default_nettype none
 
 module vn_host #(
-    parameter PCW = 6
+    parameter PCW = 5
 ) (
     input  wire           clk,
     input  wire           rst_n,
@@ -22,8 +22,6 @@ module vn_host #(
     output reg            imem_we,
     output reg  [PCW-1:0] imem_waddr,
     output reg  [   19:0] imem_wdata,
-    output wire [PCW-1:0] imem_raddr,
-    input  wire [   19:0] imem_rdata,
     // registers
     output reg            reg_we,
     output reg  [    7:0] reg_waddr,
@@ -44,7 +42,9 @@ module vn_host #(
     input  wire [    7:0] snap_byte
 );
 
-  localparam CMD_WIMEM = 8'h01, CMD_RIMEM = 8'h02, CMD_WREG = 8'h03, CMD_RREG = 8'h04;
+  // 0x02 (READ_IMEM) was removed in spec v1.5: an extra IMEM read port cost
+  // ~5 % of the chip's routing. It is now an unknown command.
+  localparam CMD_WIMEM = 8'h01, CMD_WREG = 8'h03, CMD_RREG = 8'h04;
   localparam CMD_TXF = 8'h05, CMD_RXF = 8'h06, CMD_SNAP = 8'h07;
 
   wire sck, mosi, csn;
@@ -81,7 +81,7 @@ module vn_host #(
   (* fsm_encoding = "none" *)
   reg [1:0] rwb;  // read byte index within word
   reg [11:0] wacc;
-  reg [15:0] rlatch;
+  reg [7:0] rlatch;  // low byte of the word being sent
   reg [7:0] tx_next, tx_sr;
   reg prep;  // prepare tx_next this cycle
   reg pop_req, pop_empty;  // RXF pop pending for the byte in tx_next
@@ -91,13 +91,12 @@ module vn_host #(
   wire byte_done = rise && (bitcnt == 3'd7);
 
   assign miso = active && tx_sr[7];
-  assign imem_raddr = rptr[PCW-1:0];
   assign reg_raddr = rptr;
   assign fifo_lane = ptr[1:0];
   assign snap_ch = ptr[0];
   assign snap_idx = rptr[5:0];
 
-  wire is_read = (cmd == CMD_RIMEM) || (cmd == CMD_RREG) || (cmd == CMD_RXF) || (cmd == CMD_SNAP);
+  wire is_read = (cmd == CMD_RREG) || (cmd == CMD_RXF) || (cmd == CMD_SNAP);
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -110,7 +109,7 @@ module vn_host #(
       wb         <= 2'd0;
       rwb        <= 2'd0;
       wacc       <= 12'd0;
-      rlatch     <= 16'd0;
+      rlatch     <= 8'd0;
       tx_next    <= 8'd0;
       tx_sr      <= 8'd0;
       prep       <= 1'b0;
@@ -219,23 +218,9 @@ module vn_host #(
         // ---------------- prepare next transmit byte ----------------
         if (prep) begin
           case (cmd)
-            CMD_RIMEM: begin
-              if (rwb == 2'd0) begin
-                rlatch  <= imem_rdata[15:0];
-                tx_next <= {4'd0, imem_rdata[19:16]};
-                rwb     <= 2'd1;
-              end else if (rwb == 2'd1) begin
-                tx_next <= rlatch[15:8];
-                rwb     <= 2'd2;
-              end else begin
-                tx_next <= rlatch[7:0];
-                rwb     <= 2'd0;
-                rptr    <= (rptr[PCW-1:0] == {PCW{1'b1}}) ? 8'd0 : rptr + 8'd1;
-              end
-            end
             CMD_RREG: begin
               if (rwb == 2'd0) begin
-                rlatch  <= reg_rdata;
+                rlatch  <= reg_rdata[7:0];
                 tx_next <= reg_rdata[15:8];
                 rwb     <= 2'd1;
               end else begin
@@ -246,7 +231,7 @@ module vn_host #(
             end
             CMD_RXF: begin
               if (rwb == 2'd0) begin
-                rlatch    <= rxf_empty ? 16'h0000 : rxf_rdata;
+                rlatch    <= rxf_empty ? 8'h00 : rxf_rdata[7:0];
                 tx_next   <= rxf_empty ? 8'h00 : rxf_rdata[15:8];
                 pop_req   <= 1'b1;
                 pop_empty <= rxf_empty;
