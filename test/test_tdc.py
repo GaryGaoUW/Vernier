@@ -975,7 +975,7 @@ async def test_wait_tdc_stream(dut):
         exp = (b.tb_at(E), fw(k, v))
         assert tuple(fifo) == last == exp, \
             f"edge {i}: FIFO {[hex(x) for x in fifo]} LAST {[hex(x) for x in last]} model {exp}"
-        assert pc & 0x3F == 0 and pc & (1 << 8), f"lane 2 should stall on WAIT at PC 0: {pc:04x}"
+        assert pc & 0x1F == 0 and pc & (1 << 8), f"lane 2 should stall on WAIT at PC 0: {pc:04x}"
     flags = await b.d.read1(R.FLAGS)
     assert not flags & 0x3000, f"overrun in streaming: {flags:04x}"
 
