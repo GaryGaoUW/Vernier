@@ -1,6 +1,6 @@
 # Vernier — Architecture Specification v1
 
-Status: v1.4 (2026-12-31). Changes since v1 are listed in §11. This document is the contract between RTL, the golden
+Status: v1.5 (2026-12-31). Changes since v1 are listed in §11. This document is the contract between RTL, the golden
 model (ISS), the assembler, and all tests. Any behaviour change goes here first.
 Notation: `[a:b]` bit ranges, `0x` hex, all registers 16-bit unless stated.
 
@@ -13,7 +13,7 @@ Notation: `[a:b]` bit ranges, `0x` hex, all registers 16-bit unless stated.
 | Clock | `clk`, 50 MHz nominal. Everything is synchronous to `clk`. |
 | Reset | `rst_n` low = reset. Asynchronous assert, synchronous de-assert (2-FF reset synchroniser). Every flop has a reset value. |
 | `ena` | Ignored. |
-| Parameters | `IMEM_DEPTH = 64` (6-bit PC), `NLANES = 4`, `FIFO_DEPTH = 4`, `NTAPS = 384`, `NTDC = 2`. |
+| Parameters | `IMEM_DEPTH = 32` (5-bit PC), `NLANES = 4`, `FIFO_DEPTH = 4`, `NTAPS = 384`, `NTDC = 2`. |
 
 ### 1.1 Pins
 
@@ -59,7 +59,6 @@ cycle *n* (the register output).
 | CMD | Name | ARG | Data |
 |-----|------|-----|------|
 | 0x01 | WRITE_IMEM | start address (mod IMEM_DEPTH) | 3 bytes/instruction; bits [23:20] ignored |
-| 0x02 | READ_IMEM | start address | 3 bytes/instruction out; bits [23:20] = 0 |
 | 0x03 | WRITE_REG | start register address | 2 bytes/register |
 | 0x04 | READ_REG | start register address | 2 bytes/register out |
 | 0x05 | TXF_WRITE | lane (0–3) | 2 bytes/word pushed into lane's TX FIFO. Full → word dropped, `FLAGS.TXOVF[lane]` set |
@@ -98,12 +97,12 @@ Write order inside one cycle for the same field: host write wins over lane write
 |-----|------|--------|--------|
 | +0 | CLKDIV_INT | RW | [15:0] integer part; 0 means 65536. Reset 1 |
 | +1 | CLKDIV_FRAC | RW | [7:0] fractional part (/256). Reset 0 |
-| +2 | EXECCTRL | RW | [5:0] `WRAP_TOP` (reset 63), [11:6] `WRAP_BOTTOM`, [15:12] `JMP_PIN` |
+| +2 | EXECCTRL | RW | [5:0] `WRAP_TOP` (reset 31), [11:6] `WRAP_BOTTOM`, [15:12] `JMP_PIN`. Only the low 5 bits of each WRAP field are used (mod IMEM_DEPTH); all bits read back as written |
 | +3 | SHIFTCTRL | RW | [0] `AUTOPUSH`, [1] `AUTOPULL`, [2] `IN_SHR` (1 = shift right), [3] `OUT_SHR`, [8:4] `PUSH_THR`, [13:9] `PULL_THR`, [14] `SIDE_EN`, [15] `SIDE_PINDIR` |
 | +4 | PINCTRL0 | RW | [3:0] `OUT_BASE`, [8:4] `OUT_COUNT` (0–16), [12:9] `SET_BASE`, [15:13] `SET_COUNT` (0–5) |
 | +5 | PINCTRL1 | RW | [3:0] `IN_BASE`, [7:4] `SIDE_BASE`, [10:8] `SIDE_COUNT` (0–5, includes enable bit) |
-| +6 | START | RW | [5:0] PC loaded on restart |
-| +7 | PC | R | [5:0] PC, [8] stalled, [9] halted |
+| +6 | START | RW | [4:0] PC loaded on restart |
+| +7 | PC | R | [4:0] PC, [8] stalled, [9] halted |
 | +8 | INSTR_HI | RW | [3:0] = bits [19:16] of the forced instruction (held) |
 | +9 | INSTR_LO | W | bits [15:0]; **the write triggers** the forced instruction {INSTR_HI, INSTR_LO} (§5.9) |
 | +A | X | R | X register (debug) |
@@ -201,7 +200,7 @@ Reserved arg bits must be 0 (assembler emits 0; hardware ignores them).
 `n` (bit count, 5 bits) value 0 means 16; values 17–31 mean 16.
 
 ### 5.1 op 0 — JMP
-`[10:8] cond`, `[5:0] addr`.
+`[10:8] cond`, `[4:0] addr` (bit 5 reserved, ignored).
 
 | cond | Mnemonic | Taken when |
 |------|----------|------------|
@@ -249,7 +248,7 @@ Right (`OUT_SHR`=1): `d = OSR[n−1:0]`, `OSR >>= n`. Left: `d = OSR[15:16−n]`
 | 1 X / 2 Y | ← d (zero-extended) |
 | 3 NULL | discard |
 | 4 PINDIRS | pin_dir of OUT pins ← d |
-| 5 PC | PC ← d[5:0] |
+| 5 PC | PC ← d[4:0] |
 | 6 ISR | ISR ← d, isr_cnt ← n |
 | 7 FDLY | global FDLY.TAP ← d[8:0] (§7 priority) |
 
@@ -282,7 +281,7 @@ Right (`OUT_SHR`=1): `d = OSR[n−1:0]`, `OSR >>= n`. Left: `d = OSR[15:16−n]`
 | 0 PINS | OUT pins ← v |
 | 1 X / 2 Y | ← v |
 | 3 FDLY | FDLY.TAP ← v[8:0] |
-| 4 PC | PC ← v[5:0] |
+| 4 PC | PC ← v[4:0] |
 | 5 ISR | ISR ← v, isr_cnt ← 0 |
 | 6 OSR | OSR ← v, osr_cnt ← 0 |
 | 7 | illegal |
@@ -442,7 +441,7 @@ Each statement and `.lane` option uses the `.define` values in effect at its lin
 ### 10.3 Transport
 
 `class Transport: async xfer(tx: bytes) -> bytes` (full-duplex, one CS_N assertion).
-`vernier.Device(transport)` provides `write_imem`, `read_imem`, `write_reg`,
+`vernier.Device(transport)` provides `write_imem`, `write_reg`,
 `read_reg`, `txf_write`, `rxf_read`, `tdc_snapshot`, `load(image)`.
 Implementations: `CocotbTransport` (bit-bangs ui_in[7:5], samples uo_out[7]),
 `Rp2350Transport` (later).
@@ -457,6 +456,9 @@ Implementations: `CocotbTransport` (bit-bangs ui_in[7:5], samples uo_out[7]),
 - v1.2: RXF_READ pops at the first SCK rising edge of a word (was: at load, which
   lost a word at the end of every read). RESTART suppresses execution in its cycle.
   READ_IMEM start address is also taken mod IMEM_DEPTH.
+- v1.5: IMEM_DEPTH 64 → 32 and READ_IMEM (0x02) removed. The 5-port 64-word IMEM
+  was ~1/3 of the chip's routing demand and made detailed routing fail. 0x02 is now an
+  unknown command. PC, START, JMP/OUT/MOV PC targets are 5 bits.
 - v1.4: TDC suppresses events for 7 clk after EN rises. §6.3 calibration notes
   corrected (one transition per clk/2 snapshot), EVCOUNT includes glitches.
 - v1.3: §12 added (clarifications confirmed against RTL by the lockstep ISS).
