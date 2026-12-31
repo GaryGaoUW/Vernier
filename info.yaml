@@ -18,39 +18,45 @@ project:
   # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
     - "project.v"
+    - "vn_util.v"
+    - "vn_cells.v"
+    - "vn_host.v"
+    - "vn_lane.v"
+    - "vn_tdc.v"
+    - "vn_fdly_ro.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
-  ui[0]: ""
-  ui[1]: ""
-  ui[2]: ""
-  ui[3]: ""
-  ui[4]: ""
-  ui[5]: ""
-  ui[6]: ""
-  ui[7]: ""
+  ui[0]: "P0 lane input / TDC src 0"
+  ui[1]: "P1 lane input / TDC src 1"
+  ui[2]: "P2 lane input / TDC src 2"
+  ui[3]: "P3 lane input / TDC src 3"
+  ui[4]: "P4 lane input / TDC src 4"
+  ui[5]: "Host SPI CS_N"
+  ui[6]: "Host SPI MOSI"
+  ui[7]: "Host SPI SCK"
 
   # Outputs
-  uo[0]: ""
-  uo[1]: ""
-  uo[2]: ""
-  uo[3]: ""
-  uo[4]: ""
-  uo[5]: ""
-  uo[6]: ""
-  uo[7]: ""
+  uo[0]: "P0 lane output"
+  uo[1]: "P1 lane output"
+  uo[2]: "P2 lane output"
+  uo[3]: "P3 lane output"
+  uo[4]: "P4 lane output"
+  uo[5]: "P5 lane output"
+  uo[6]: "P6 lane output (optional fine delay)"
+  uo[7]: "Host SPI MISO"
 
   # Bidirectional pins
-  uio[0]: ""
-  uio[1]: ""
-  uio[2]: ""
-  uio[3]: ""
-  uio[4]: ""
-  uio[5]: ""
-  uio[6]: ""
-  uio[7]: ""
+  uio[0]: "P8 lane bidir / open-drain / TDC src 8"
+  uio[1]: "P9 lane bidir / open-drain / TDC src 9"
+  uio[2]: "P10 lane bidir / open-drain / TDC src 10"
+  uio[3]: "P11 lane bidir / open-drain / TDC src 11"
+  uio[4]: "P12 lane bidir / open-drain / TDC src 12"
+  uio[5]: "P13 lane bidir / open-drain / TDC src 13"
+  uio[6]: "P14 lane bidir / open-drain / TDC src 14"
+  uio[7]: "P15 lane bidir / open-drain / TDC src 15"
 
 # Do not change!
 yaml_version: 6
