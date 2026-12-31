@@ -361,10 +361,17 @@ recorded here after RTL).
 
 ### 6.3 Calibration sources
 
-- SRC=5, clk/2 toggle: a flop that toggles every clk. Snapshot shows transitions spaced
-  exactly one clock period → taps per period.
+- SRC=5, clk/2 toggle: a flop that toggles every clk. The line holds one transition at
+  (T − t_launch)/τ (two only if the line is longer than one period), where t_launch is
+  the toggle flop + source mux delay. Gives a fixed reference and its drift with PVT.
 - SRC=6, ring oscillator: free-running, uncorrelated to clk → code-density histogram
-  (per-tap width, DNL).
+  (per-tap width, DNL, and taps per period = number of populated codes).
+- Calibration should run with W = 383 and GLITCH_EN = 0; for normal use set W to the
+  calibrated taps per period (no single W avoids both `nofine` in the last partial tap
+  and false glitches from the previous cycle's edge).
+- EVCOUNT counts all reported events, glitch events included.
+- While EN = 0 (and for 7 clk after it rises) no events are generated, so disabling a
+  channel on a high input does not report a falling edge.
 
 ---
 
@@ -450,7 +457,8 @@ Implementations: `CocotbTransport` (bit-bangs ui_in[7:5], samples uo_out[7]),
 - v1.2: RXF_READ pops at the first SCK rising edge of a word (was: at load, which
   lost a word at the end of every read). RESTART suppresses execution in its cycle.
   READ_IMEM start address is also taken mod IMEM_DEPTH.
-- v1.4: TDC suppresses events for 7 clk after EN rises.
+- v1.4: TDC suppresses events for 7 clk after EN rises. §6.3 calibration notes
+  corrected (one transition per clk/2 snapshot), EVCOUNT includes glitches.
 - v1.3: §12 added (clarifications confirmed against RTL by the lockstep ISS).
 
 ---
