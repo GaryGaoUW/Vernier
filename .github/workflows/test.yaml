@@ -9,9 +9,14 @@ jobs:
         with:
           submodules: recursive
 
+      # Same Icarus 13.0 build as TinyTapeout's gl_test action (Ubuntu ships 12.0,
+      # which rounds the behavioural delay-line timing differently).
       - name: Install iverilog
         shell: bash
-        run: sudo apt-get update && sudo apt-get install -y iverilog
+        run: |
+          wget -q https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
+          sudo apt-get update -y
+          sudo apt-get install -y ./iverilog_13.0-1_amd64.deb
 
       # Set Python up and install cocotb
       - name: Setup python
