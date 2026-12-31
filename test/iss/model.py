@@ -1,6 +1,6 @@
 """Cycle-accurate golden model (ISS) of the Vernier lane subsystem.
 
-Written from docs/spec.md v1.1 only (§1, §3, §4, §5, plus the lane-visible parts of
+Written from docs/spec.md (v1.1, updated for v1.5: 32-word IMEM, no host IMEM read) only (§1, §3, §4, §5, plus the lane-visible parts of
 §6/§7). It does NOT model the SPI host port bit stream, the TDC delay line or the
 FDLY chain; see the docstring of `Vernier` for what is modelled and the timing
 contract.
@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 from . import isa
 
 M16 = 0xFFFF
-IMEM_DEPTH = 64
+IMEM_DEPTH = 32
+PC_MASK = IMEM_DEPTH - 1   # 5-bit PC (spec v1.5)
 NLANES = 4
 FIFO_DEPTH = 4
 NTDC = 2
@@ -33,8 +34,8 @@ T_TCTRL, T_WINDOW, T_EVCOUNT, T_GLCOUNT, T_LAST_C, T_LAST_F = range(6)
 
 _LANE_RW_MASK = {L_CLKDIV_INT: 0xFFFF, L_CLKDIV_FRAC: 0x00FF, L_EXECCTRL: 0xFFFF,
                  L_SHIFTCTRL: 0xFFFF, L_PINCTRL0: 0xFFFF, L_PINCTRL1: 0x07FF,
-                 L_START: 0x003F, L_INSTR_HI: 0x000F}
-_LANE_RESET = {L_CLKDIV_INT: 1, L_CLKDIV_FRAC: 0, L_EXECCTRL: 63, L_SHIFTCTRL: 0,
+                 L_START: PC_MASK, L_INSTR_HI: 0x000F}
+_LANE_RESET = {L_CLKDIV_INT: 1, L_CLKDIV_FRAC: 0, L_EXECCTRL: 31, L_SHIFTCTRL: 0,
                L_PINCTRL0: 0, L_PINCTRL1: 0, L_START: 0, L_INSTR_HI: 0}
 
 
@@ -134,8 +135,9 @@ class Lane:
         # add FRAC (DIV = 65536*256 + FRAC), consistent with "CLKDIV_INT 0 means 65536".
         return i * 256 + self.regs[L_CLKDIV_FRAC]
 
-    wrap_top = property(lambda s: s.regs[L_EXECCTRL] & 63)
-    wrap_bottom = property(lambda s: (s.regs[L_EXECCTRL] >> 6) & 63)
+    # WRAP fields are 6 bits wide in EXECCTRL (read back raw); only the low 5 are used.
+    wrap_top = property(lambda s: s.regs[L_EXECCTRL] & PC_MASK)
+    wrap_bottom = property(lambda s: (s.regs[L_EXECCTRL] >> 6) & PC_MASK)
     jmp_pin = property(lambda s: (s.regs[L_EXECCTRL] >> 12) & 15)
     autopush = property(lambda s: bool(s.regs[L_SHIFTCTRL] & 1))
     autopull = property(lambda s: bool((s.regs[L_SHIFTCTRL] >> 1) & 1))
@@ -209,7 +211,8 @@ class Vernier:
       reported as 0 here and must not be compared.
     * Host methods (`write_reg`, `write_imem`, `txf_push`, `rxf_pop`, `inject_tdc_event`)
       are queued and take effect AT THE NEXT `step()` edge, after all lane operations of
-      that cycle (host wins). `read_reg` / `read_imem` return current state immediately.
+      that cycle (host wins). `read_reg` returns current state immediately. There is
+      no host IMEM read (READ_IMEM removed in v1.5); `imem` is inspectable directly.
       A forced instruction (INSTR_LO write committed at edge e) executes at edge e+1.
     * In the cocotb lockstep test the DUT's SPI-to-commit latency K is calibrated once;
       the ISS write is queued for the edge `K` cycles after the edge that samples the
@@ -268,9 +271,6 @@ class Vernier:
     def inject_tdc_event(self, c: int, coarse: int, fine_word: int):
         """Model a TDC event detected at the next edge (post RISE/FALL/GLITCH filter)."""
         self._tdc_q.append((c & 1, coarse & M16, (fine_word | 0x8000) & M16))
-
-    def read_imem(self, addr: int) -> int:
-        return self.imem[addr % IMEM_DEPTH]
 
     def read_reg(self, addr: int) -> int:
         addr &= 0xFF
@@ -375,7 +375,7 @@ class Vernier:
             else:
                 taken = ln.osr_cnt < ln.pull_thr
             if taken:
-                o.pc = a & 63
+                o.pc = a & PC_MASK  # bit 5 reserved, ignored
             return o
 
         if op == isa.OP_WAIT:
@@ -447,7 +447,7 @@ class Vernier:
                 # SPEC-AMBIGUITY: PINDIRS uses the same min(n, OUT_COUNT) pin count as PINS.
                 o.pin_dir = group(ln.out_base, min(n, ln.out_count), d)
             elif dst == 5:
-                o.pc = d & 63
+                o.pc = d & PC_MASK
             elif dst == 6:
                 r["isr"], r["isr_cnt"] = d, n
             elif dst == 7:
@@ -524,7 +524,7 @@ class Vernier:
             elif dst == 3:
                 o.fdly = v & 0x1FF
             elif dst == 4:
-                o.pc = v & 63
+                o.pc = v & PC_MASK
             elif dst == 5:
                 r["isr"], r["isr_cnt"] = v, 0
             else:

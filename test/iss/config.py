@@ -18,7 +18,7 @@ def ctrl(en: int = 0, restart: int = 0, fclr: int = 0, tb_rst: bool = False,
 class LaneCfg:
     clkdiv_int: int = 1
     clkdiv_frac: int = 0
-    wrap_top: int = 63
+    wrap_top: int = 31      # EXECCTRL reset value (v1.5)
     wrap_bottom: int = 0
     jmp_pin: int = 0
     autopush: bool = False
@@ -53,7 +53,7 @@ class LaneCfg:
             | ((self.set_base & 15) << 9) | ((self.set_count & 7) << 13),
             L_PINCTRL1: (self.in_base & 15) | ((self.side_base & 15) << 4)
             | ((self.side_count & 7) << 8),
-            L_START: self.start & 63,
+            L_START: self.start & 31,
         }
 
     def regs(self, lane: int) -> dict[int, int]:

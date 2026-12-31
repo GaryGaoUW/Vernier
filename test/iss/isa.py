@@ -102,7 +102,7 @@ def sidedelay(side: int | None = None, delay: int = 0, side_count: int = 0,
 # ---- structured encoders ----------------------------------------------------
 
 def jmp(addr: int, cond: str = "", sd: int = 0) -> int:
-    return word(OP_JMP, (_idx(JMP_CONDS, cond, "jmp cond") << 8) | _chk("addr", addr, 0, 63), sd)
+    return word(OP_JMP, (_idx(JMP_CONDS, cond, "jmp cond") << 8) | _chk("addr", addr, 0, 31), sd)
 
 
 def wait(pol: int, src: str, idx: int = 0, sd: int = 0) -> int:
@@ -279,7 +279,7 @@ def disasm(w: int, side_count: int = 0, side_en: bool = False) -> str:
     a = w & 0x7FF
     if op == OP_JMP:
         c = JMP_CONDS[(a >> 8) & 7]
-        s = f"jmp {c + ', ' if c else ''}{a & 63}"
+        s = f"jmp {c + ', ' if c else ''}{a & 31}"
     elif op == OP_WAIT:
         s = f"wait {(a >> 10) & 1} {WAIT_SRCS[(a >> 7) & 7]} {a & 15}"
     elif op == OP_IN:

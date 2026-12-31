@@ -56,7 +56,7 @@ class Program:
         cfg.start = cfg.start or origin
         if wrap:
             cfg.wrap_bottom = cfg.wrap_bottom or origin
-            if cfg.wrap_top == 63:
+            if cfg.wrap_top == LaneCfg.wrap_top:  # still the reset value
                 cfg.wrap_top = origin + len(words) - 1
         self.lanes[lane] = cfg
         return self
@@ -74,7 +74,8 @@ class Program:
             if a in self.imem:
                 # disassemble with the config of the lane whose block contains it
                 cfg = next((c for c in self.lanes.values()
-                            if min(c.wrap_bottom, c.start) <= a <= max(c.wrap_top, c.start)),
+                            if min(c.wrap_bottom & 31, c.start) <= a
+                            <= max(c.wrap_top & 31, c.start)),
                            LaneCfg())
                 out.append(f"{a:2d}: {img[a]:05x}  {isa.disasm(img[a], cfg.side_count, cfg.side_en)}")
         return "\n".join(out)
@@ -134,14 +135,14 @@ def p_wait() -> Program:
         "wait 1 gpio 0", "set pins, 1", "wait 0 gpio 0", "set pins, 0",
         "wait 1 pin 2", "set pins, 1", "wait 0 pin 9", "set pins, 0",
     ], LaneCfg(set_count=1, in_base=1))
-    p.place(1, 16, [
+    p.place(1, 8, [
         "mov x, tb", "add x, 31", "wait 1 time 0", "set pins, 1", "add x, 20",
         "wait 0 time 0", "set pins, 0", "wait 0 tdc 0", "wait 0 tdc 1",
     ], LaneCfg(set_base=1, set_count=1))
-    p.place(2, 32, [
+    p.place(2, 17, [
         "evt set 3", "set pins, 1 [7]", "wait 0 evt 3", "set pins, 0",
     ], LaneCfg(set_base=2, set_count=1))
-    p.place(3, 48, [
+    p.place(3, 21, [
         "wait 1 evt 3", "set pins, 1 [3]", "set pins, 0 [3]",
     ], LaneCfg(set_base=3, set_count=1, clkdiv_int=2))
     return p
@@ -157,10 +158,10 @@ def p_in() -> Program:
     p.place(1, 16, [
         "set x, 13", "in x, 4", "in pins, 3", "mov pins, isr",
     ], LaneCfg(in_shr=True, autopush=True, push_thr=12, out_count=16))
-    p.place(2, 32, ["in tb, 5 [3]", "mov pins, isr"],
+    p.place(2, 20, ["in tb, 5 [3]", "mov pins, isr"],
             LaneCfg(autopush=True, push_thr=20, out_base=8, out_count=8))
     p.globals_[R_OWNER_HI] = 0xAAAA  # P8..P15 owned by lane 2
-    p.place(3, 48, ["set pindirs, 31", "in pins, 1"], LaneCfg(set_base=8, set_count=5))
+    p.place(3, 22, ["set pindirs, 31", "in pins, 1"], LaneCfg(set_base=8, set_count=5))
     return p
 
 
@@ -174,10 +175,14 @@ def p_out() -> Program:
     p.place(1, 16, [
         "pull block", "out pins, 4", "out pc, 6", "jmp 16",
     ], LaneCfg(out_shr=True, out_base=2, out_count=4))
-    p.tx[1] = [0x0154, 0x0123, 0x0FF0, 0x0000]
+    # out pc, 6: 0x0154 -> PC 21; 0x0370 -> d = 0x37, only d[4:0] is used -> PC 23 (v1.5);
+    # 0x0123 -> PC 18 (out pc again, d = 0) -> PC 0
+    p.tx[1] = [0x0154, 0x0370, 0x0123, 0x0000]
     p.imem[21] = isa.asm("out pins, 4")
+    p.imem[22] = isa.asm("jmp 16")
+    p.imem[23] = isa.asm("jmp 16")
     p.imem[18] = isa.asm("out pc, 6")
-    p.place(2, 32, ["out x, 4", "out y, 4"], LaneCfg(autopull=True, pull_thr=8, out_shr=True))
+    p.place(2, 24, ["out x, 4", "out y, 4"], LaneCfg(autopull=True, pull_thr=8, out_shr=True))
     p.tx[2] = [0x4321, 0x8765]
     p.globals_[R_OWNER_LO] = 0x0050  # P2, P3 -> lane 1
     p.globals_[R_OWNER_HI] = 0x0000
@@ -195,7 +200,7 @@ def p_pushpull() -> Program:
         "mov y, osr", "pull block", "set pins, 1", "pull noblock", "mov x, osr",
     ], LaneCfg(pull_thr=4, set_base=1, set_count=1))
     p.tx[1] = [0x0101, 0x0202]
-    p.place(2, 32, ["set x, 3", "in x, 2", "push block side 1", "set pins, 0 side 0"],
+    p.place(2, 25, ["set x, 3", "in x, 2", "push block side 1", "set pins, 0 side 0"],
             LaneCfg(side_count=1, side_base=2, set_base=3, set_count=1))
     return p
 
@@ -220,11 +225,11 @@ def p_evt() -> Program:
     p = Program("evt", cycles=800)
     p.place(0, 0, ["set pins, 1", "evt set 0 wait", "set pins, 0", "evt set 1 wait"],
             LaneCfg(set_count=1, clkdiv_int=3))
-    p.place(1, 16, ["wait 1 evt 0", "set pins, 1 [2]", "set pins, 0", "wait 1 evt 1"],
+    p.place(1, 8, ["wait 1 evt 0", "set pins, 1 [2]", "set pins, 0", "wait 1 evt 1"],
             LaneCfg(set_base=1, set_count=1))
-    p.place(2, 32, ["evt set 5", "evt clr 5", "evt set 6", "mov x, evts", "evt clr 6 [4]"],
+    p.place(2, 16, ["evt set 5", "evt clr 5", "evt set 6", "mov x, evts", "evt clr 6 [4]"],
             LaneCfg())
-    p.place(3, 48, ["evt clr 5", "evt set 5", "wait 0 evt 5", "set pins, 1", "set pins, 0"],
+    p.place(3, 24, ["evt clr 5", "evt set 5", "wait 0 evt 5", "set pins, 1", "set pins, 0"],
             LaneCfg(set_base=3, set_count=1))
     return p
 
@@ -250,7 +255,7 @@ def p_sideset() -> Program:
     p.tx[0] = [0xFFFF, 0x0000, 0xAAAA, 0x5555]
     p.place(1, 16, ["set x, 1 side 3 [1]", "set x, 2 [3]", "set x, 3 side 0"],
             LaneCfg(side_count=3, side_en=True, side_base=3))
-    p.place(2, 32, ["set pins, 1 side 1 [7]", "set pins, 0 side 0 [7]"],
+    p.place(2, 24, ["set pins, 1 side 1 [7]", "set pins, 0 side 0 [7]"],
             LaneCfg(side_count=1, side_base=9, side_pindir=True, set_base=9, set_count=1))
     p.globals_[R_OWNER_LO] = 0x0000 | (1 << 6) | (1 << 8) | (1 << 10)  # P3..P5 lane 1
     p.globals_[R_OWNER_HI] = 0x0008  # P9 -> lane 2
@@ -260,7 +265,7 @@ def p_sideset() -> Program:
 def p_divider() -> Program:
     p = Program("divider", cycles=700)
     for n, (i, f) in enumerate([(1, 0), (1, 128), (2, 64), (3, 255)]):
-        p.place(n, 16 * n, ["set pins, 1", "set pins, 0 [1]"],
+        p.place(n, 8 * n, ["set pins, 1", "set pins, 0 [1]"],
                 LaneCfg(clkdiv_int=i, clkdiv_frac=f, set_base=n, set_count=1))
     p.globals_[R_OWNER_LO] = 0b11100100  # P0..P3 -> lanes 0..3
     return p
@@ -271,10 +276,14 @@ def p_wrap() -> Program:
     p.place(0, 0, ["set pins, 1", "set pins, 0", "add x, 1", "set pins, 2", "jmp !x, 0"],
             LaneCfg(set_count=2, wrap_bottom=2, wrap_top=3))
     p.lanes[0].wrap_bottom = 2
-    p.place(1, 60, ["add x, 1", "add y, 1", "set pins, 1", "set pins, 0"],
+    p.place(1, 28, ["add x, 1", "add y, 1", "set pins, 1", "set pins, 0"],
             LaneCfg(set_base=4, set_count=1, wrap_bottom=5, wrap_top=10))
-    p.lanes[1].wrap_bottom, p.lanes[1].wrap_top = 5, 10  # never reached: PC 63 -> 0
+    p.lanes[1].wrap_bottom, p.lanes[1].wrap_top = 5, 10  # never reached: PC 31 -> 0
     p.place(2, 16, ["jmp 17", "jmp 18", "add y, 2", "jmp 16"], LaneCfg(), wrap=False)
+    # v1.5: WRAP fields are 6 bits in EXECCTRL (read back raw), only bits [4:0] are used:
+    # raw 53/54 act as 21/22, so "jmp 20" at 23 is never reached.
+    p.place(3, 20, ["add x, 1", "add y, 2", "add x, 3", "jmp 20"],
+            LaneCfg(wrap_bottom=32 + 21, wrap_top=32 + 22))
     p.globals_[R_OWNER_LO] = 0x0100  # P4 -> lane 1
     return p
 
@@ -283,17 +292,17 @@ def p_illegal() -> Program:
     p = Program("illegal", cycles=200)
     p.place(0, 0, ["set pins, 1", "set x, 3", ".word 0x90000", "set pins, 0"],
             LaneCfg(set_count=1))
-    p.place(1, 16, ["set x, 1", ".word 0x20500"], LaneCfg())
-    p.place(2, 32, ["mov x, ~null", ".word 0x500C1"], LaneCfg())
-    p.place(3, 48, ["add y, 3", ".word 0x10300"], LaneCfg())
+    p.place(1, 8, ["set x, 1", ".word 0x20500"], LaneCfg())
+    p.place(2, 16, ["mov x, ~null", ".word 0x500C1"], LaneCfg())
+    p.place(3, 24, ["add y, 3", ".word 0x10300"], LaneCfg())
     return p
 
 
 def p_forced() -> Program:
     p = Program("forced", cycles=2500, en_mask=0b0011)
     p.place(0, 0, ["add x, 1", "set pins, 1", "set pins, 0 [5]"], LaneCfg(set_count=1))
-    p.place(1, 16, ["set y, 1", "pull block"], LaneCfg(side_count=1, side_base=2))
-    p.place(2, 32, ["set x, 9"], LaneCfg())
+    p.place(1, 8, ["set y, 1", "pull block"], LaneCfg(side_count=1, side_base=2))
+    p.place(2, 24, ["set x, 9"], LaneCfg())
     b0, b1, b2 = lane_base(0), lane_base(1), lane_base(2)
 
     def hw(word):
@@ -302,7 +311,8 @@ def p_forced() -> Program:
     p.host_writes = [
         (20, b0 + L_INSTR_HI, hw(isa.asm("add y, 5"))),
         (700, b2 + L_INSTR_HI, hw(isa.asm("set y, 7"))),          # lane 2 disabled
-        (1200, b2 + L_INSTR_HI, hw(isa.asm("jmp 40"))),
+        # jmp 29 with reserved addr bit 5 set: hardware ignores it -> PC 29 (v1.5)
+        (1200, b2 + L_INSTR_HI, hw(isa.asm("jmp 29") | 0x20)),
         (1700, b1 + L_INSTR_HI, hw(isa.asm("pull block side 1", 1))),  # stalls: discard
         (2100, b0 + L_INSTR_HI, hw(0xA0000)),                     # illegal -> halt
     ]
@@ -312,7 +322,7 @@ def p_forced() -> Program:
 def p_owner() -> Program:
     p = Program("owner_mux", cycles=400)
     for n in range(4):
-        p.place(n, 16 * n, [f"set x, {n + 1}", "mov pins, x", "mov pins, ~x", "out pindirs, 16"],
+        p.place(n, 8 * n, [f"set x, {n + 1}", "mov pins, x", "mov pins, ~x", "out pindirs, 16"],
                 LaneCfg(out_base=0, out_count=16, out_shr=bool(n & 1), autopull=True))
         p.tx[n] = [0x1234 * (n + 1) & 0xFFFF, 0xF0F0 >> n]
     p.globals_[R_OWNER_LO] = 0xE4E4
@@ -335,7 +345,7 @@ DIRECTED = [p_jmp, p_wait, p_in, p_out, p_pushpull, p_mov, p_evt, p_set_alu, p_s
 
 # ----------------------------------------------------------------------------- random
 
-_RESERVED = {isa.OP_JMP: 0x0C0, isa.OP_WAIT: 0x070, isa.OP_IN: 0x0E0, isa.OP_OUT: 0x0E0,
+_RESERVED = {isa.OP_JMP: 0x0E0, isa.OP_WAIT: 0x070, isa.OP_IN: 0x0E0, isa.OP_OUT: 0x0E0,
              isa.OP_PUSHPULL: 0x0FF, isa.OP_MOV: 0x020, isa.OP_EVT: 0x1F8,
              isa.OP_SET: 0x0E0, isa.OP_ALU: 0x0E0}
 
@@ -343,7 +353,7 @@ _RESERVED = {isa.OP_JMP: 0x0C0, isa.OP_WAIT: 0x070, isa.OP_IN: 0x0E0, isa.OP_OUT
 def random_instr(rng: random.Random, lo: int, hi: int, reserved_p: float = 0.1) -> int:
     """One random legal instruction; jump targets mostly within [lo, hi]."""
     def addr():
-        return rng.randint(lo, hi) if rng.random() < 0.95 else rng.randrange(64)
+        return rng.randint(lo, hi) if rng.random() < 0.95 else rng.randrange(IMEM_DEPTH)
 
     op = rng.choices(range(9), weights=[14, 5, 12, 12, 6, 14, 6, 14, 11])[0]
     if op == isa.OP_JMP:
@@ -386,9 +396,12 @@ def random_program(seed: int, cycles: int = 2000) -> Program:
                 input_activity=rng.choice([0.02, 0.1, 0.3]),
                 ext_activity=rng.choice([0.0, 0.02, 0.1]))
     mask = 15 if rng.random() < 0.5 else rng.randrange(1, 16)
+    # v1.5: 32 IMEM words split into 4 disjoint blocks of random length (>= 3 each)
+    cuts = sorted(rng.randint(0, IMEM_DEPTH - 12) for _ in range(3))
+    lengths = [a - b + 3 for a, b in zip(cuts + [IMEM_DEPTH - 12], [0] + cuts)]
+    bases = [sum(lengths[:n]) for n in range(4)]
     for n in range(4):
-        base = 16 * n
-        length = rng.randint(3, 16)
+        base, length = bases[n], lengths[n]
         for i in range(length):
             p.imem[base + i] = random_instr(rng, base, base + length - 1)
         cfg = LaneCfg(
@@ -409,6 +422,11 @@ def random_program(seed: int, cycles: int = 2000) -> Program:
         )
         if cfg.wrap_top < cfg.wrap_bottom:
             cfg.wrap_top, cfg.wrap_bottom = cfg.wrap_bottom, cfg.wrap_top
+        # unused WRAP field bit 5 (stored and read back, ignored by the PC logic)
+        if rng.random() < 0.2:
+            cfg.wrap_top |= 32
+        if rng.random() < 0.2:
+            cfg.wrap_bottom |= 32
         p.lanes[n] = cfg
         p.tx[n] = [rng.randrange(65536) for _ in range(rng.randint(0, 4))]
     p.en_mask = mask
