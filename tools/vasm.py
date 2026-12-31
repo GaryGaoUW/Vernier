@@ -39,7 +39,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 
-IMEM_DEPTH = 64
+IMEM_DEPTH = 32
 NLANES = 4
 NTDC = 2
 
