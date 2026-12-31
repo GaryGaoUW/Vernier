@@ -12,3 +12,13 @@ test/__pycache__/
 test/results.xml
 test/gate_level_netlist.v
 .venv
+pdk
+tt
+# Project-local caches and temp files (scripts/env.sh)
+.cache/
+# Local test outputs (scripts/gl_local.sh, scripts/xinit.sh, model self-test)
+test/results_*.xml
+test/models/__pycache__/
+test/models_selftest/sim_build
+test/models_selftest/results.xml
+__pycache__/
