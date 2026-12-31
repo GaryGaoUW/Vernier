@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Host port (SPI target) tests, written from docs/spec.md v1.1 sections 1, 2, 3, 5.9, 10.
+"""Host port (SPI target) tests, written from docs/spec.md v1.5 sections 1, 2, 3, 5.9, 10.
+
+IMEM cannot be read back (READ_IMEM was removed in v1.5). IMEM contents are
+checked by execution instead: vernier.trace runs lane 0 one instruction per clk
+and compares the pins, every clk, with a model of the IMEM (see tools/vernier/trace.py).
 
 Run: cd test && make COCOTB_TEST_MODULES=test_host
 """
@@ -15,6 +19,7 @@ from cocotb.types import LogicArray
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from vernier import regs as R  # noqa: E402
+from vernier import trace as T  # noqa: E402
 from vernier.sim import CLK_NS, reset, setup  # noqa: E402
 from vernier.transport import CocotbTransport  # noqa: E402
 
@@ -52,7 +57,7 @@ def i_set(dst, imm):                 # op 7; dst 0 PINS, 1 X, 2 Y, 4 PINDIRS
 
 
 def i_jmp(addr, cond=0):             # op 0
-    return enc(0, (cond << 8) | (addr & 0x3F))
+    return enc(0, (cond << 8) | (addr & 0x1F))
 
 
 async def force(d, lane, instr):
@@ -106,74 +111,66 @@ async def test_id(dut):
 
 @cocotb.test()
 async def test_imem_full_depth(dut):
-    """All 64 words, random 20-bit values, one transaction each way."""
+    """All 32 words: one write transaction each pass, then execution from 0.
+    Pass 2 writes the complement of pass 1 into every word (every side-set and
+    imm bit flips, SET PINS <-> SET PINDIRS, MOV op changes)."""
     d, t, chk = await setup(dut)
-    rng = random.Random(SEED)
-    words = [rng.getrandbits(20) for _ in range(R.IMEM_DEPTH)]
-    await d.write_imem(0, words)
-    got = await d.read_imem(0, R.IMEM_DEPTH)
-    for a, (w, g) in enumerate(zip(words, got)):
-        assert g >> 20 == 0, f"IMEM[{a}] bits [23:20] read {g >> 20:#x}, expected 0"
-        assert g == w, f"IMEM[{a}] = {g:#07x}, expected {w:#07x}"
-    # per-word reads starting mid-memory agree with the block read
-    for a in (1, 31, 32, 63):
-        assert await d.read_imem(a, 1) == [words[a]], f"single read IMEM[{a}]"
+    g = T.WordGen(random.Random(SEED))
+    words = g.words(0, R.IMEM_DEPTH)
+    for p, ws in enumerate((words, [T.complement(w) for w in words])):
+        await d.write_imem(0, ws)
+        await T.run(dut, d, dict(enumerate(ws)), what=f"pass {p + 1}")
+    # execution starting mid-memory (START = 17) sees the same words
+    await T.run(dut, d, {a: T.complement(w) for a, w in enumerate(words)}, start=17,
+                what="start 17")
     chk.check()
 
 
 @cocotb.test()
 async def test_imem_wrap_and_mid(dut):
-    """Auto-increment wraps mod IMEM_DEPTH on write and read; ARG is taken mod 64."""
+    """Auto-increment wraps mod IMEM_DEPTH (32); ARG is taken mod 32."""
     d, t, chk = await setup(dut)
-    rng = random.Random(SEED + 1)
-    base = [rng.getrandbits(20) for _ in range(R.IMEM_DEPTH)]
-    await d.write_imem(0, base)
-    model = list(base)
+    g = T.WordGen(random.Random(SEED + 1))
+    model = {a: w for a, w in enumerate(g.words(0, R.IMEM_DEPTH))}
+    await d.write_imem(0, [model[a] for a in range(R.IMEM_DEPTH)])
+
+    def put(start, ws):
+        for i, w in enumerate(ws):
+            model[(start + i) % R.IMEM_DEPTH] = w
 
     # start mid-memory
-    mid = [rng.getrandbits(20) for _ in range(5)]
-    await d.write_imem(30, mid)
-    model[30:35] = mid
-
-    # write across the top: 62, 63, 0, 1
-    wrap = [rng.getrandbits(20) for _ in range(4)]
-    await d.write_imem(62, wrap)
-    for i, w in enumerate(wrap):
-        model[(62 + i) % 64] = w
-
-    # ARG >= IMEM_DEPTH: start address is ARG mod 64 (spec 2 table)
-    w69 = rng.getrandbits(20)
-    await d.transaction(R.CMD_WRITE_IMEM, 0x45, w69.to_bytes(3, "big"))
-    model[5] = w69
-    wc0 = rng.getrandbits(20)
-    await d.transaction(R.CMD_WRITE_IMEM, 0xC0 | 9, wc0.to_bytes(3, "big"))
-    model[9] = wc0
-
-    got = await d.read_imem(0, 64)
-    assert got == model, _diff("IMEM after wrap/mid writes", model, got)
-
-    # read wraps too: 70 words from 60
-    got = await d.read_imem(60, 70)
-    exp = [model[(60 + i) % 64] for i in range(70)]
-    assert got == exp, _diff("IMEM read wrap from 60", exp, got)
-
-    # READ_IMEM with ARG >= 64
-    rx = await d.transaction(R.CMD_READ_IMEM, 0x40 | 30, nread=6)
-    got = [int.from_bytes(rx[0:3], "big"), int.from_bytes(rx[3:6], "big")]
-    # SPEC-AMBIGUITY: "mod IMEM_DEPTH" is stated for WRITE_IMEM only; READ_IMEM's
-    # ARG is assumed to wrap the same way (same address counter).
-    assert got == model[30:32], f"READ_IMEM ARG=0x5E: got {got}, expected {model[30:32]}"
+    mid = g.words(12, 5)
+    await d.write_imem(12, mid)
+    put(12, mid)
+    # write across the top: 30, 31, 0, 1
+    wrap = g.words(30, 4)
+    await d.write_imem(30, wrap)
+    put(30, wrap)
+    # more than IMEM_DEPTH words from 20: words 32..39 land on 20..27 again
+    longw = g.words(20, 40)
+    await d.write_imem(20, longw)
+    put(20, longw)
+    # ARG >= IMEM_DEPTH: start address is ARG mod 32 (spec 2 table)
+    for arg in (0x25, 0xC9, 0x3F, 0xFE):
+        ws = g.words(arg % 32, 2)
+        await d.transaction(R.CMD_WRITE_IMEM, arg, b"".join(w.to_bytes(3, "big") for w in ws))
+        put(arg % 32, ws)
+    await T.run(dut, d, model, what="IMEM after wrap/mid writes")
     chk.check()
 
 
 @cocotb.test()
 async def test_imem_upper_bits(dut):
-    """Bits [23:20] are ignored on write and read back as 0."""
+    """Bits [23:20] of each 3-byte IMEM word are ignored (spec 2 table)."""
     d, t, chk = await setup(dut)
-    data = bytes([0xF1, 0x23, 0x45, 0xAF, 0xFF, 0xFF, 0x50, 0x00, 0x00])
+    g = T.WordGen(random.Random(SEED + 2))
+    model = dict(enumerate(g.words(0, R.IMEM_DEPTH)))
+    await d.write_imem(0, [model[a] for a in range(R.IMEM_DEPTH)])
+    ws = g.words(12, 3)
+    data = b"".join(((top << 20) | w).to_bytes(3, "big") for top, w in zip((0xF, 0xA, 0x5), ws))
     await d.transaction(R.CMD_WRITE_IMEM, 12, data)
-    rx = await d.transaction(R.CMD_READ_IMEM, 12, nread=9)
-    assert rx == bytes([0x01, 0x23, 0x45, 0x0F, 0xFF, 0xFF, 0x00, 0x00, 0x00]), rx.hex()
+    model.update({12 + i: w for i, w in enumerate(ws)})
+    await T.run(dut, d, model, what="IMEM after writes with bits [23:20] set")
     chk.check()
 
 
@@ -200,7 +197,7 @@ async def test_reg_autoincrement(dut):
 
     # write wraps 0xFF -> 0x00 -> 0x01: 0xFF unmapped, ID read-only, CTRL.EN <- 5
     # (IMEM is zero-filled first so the enabled lanes run harmless JMPs.)
-    await d.write_imem(0, [i_jmp(i) for i in range(64)])
+    await d.write_imem(0, [i_jmp(i) for i in range(R.IMEM_DEPTH)])
     await d.write_reg(0xFF, [0xFFFF, 0x0000, 0x0005])
     assert await d.read_reg(0xFF, 3) == [0, R.ID_VALUE, 0x0005]
     await d.write_reg(R.CTRL, 0)
@@ -255,13 +252,20 @@ async def test_cs_abort(dut):
 
     # two-word write, second word partial: first applied, second not
     await t.xfer_bits(bits([R.CMD_WRITE_REG, frac, 0x00, 0xAB, 0x0F, 0xC1], 16 + 16 + 12))
-    assert await d.read_reg(frac, 2) == [0x00AB, 63], "partial second word"
+    assert await d.read_reg(frac, 2) == [0x00AB, R.REG_MAP[execc].reg.reset], "partial second word"
 
-    # IMEM write cut after 2 of 3 bytes and after 23 bits
-    await d.write_imem(7, [0x12345])
+    # IMEM write cut after 2 of 3 bytes and after 23 bits (0xFFFFF would halt the
+    # lane: op 15 is illegal), and a two-word write whose second word is partial
+    g = T.WordGen(random.Random(SEED + 8))
+    model = dict(enumerate(g.words(0, R.IMEM_DEPTH)))
+    await d.write_imem(0, [model[a] for a in range(R.IMEM_DEPTH)])
     for nbits in (16 + 16, 16 + 23):
         await t.xfer_bits(bits([R.CMD_WRITE_IMEM, 7, 0x0F, 0xFF, 0xFF], nbits))
-        assert await d.read_imem(7, 1) == [0x12345], f"IMEM changed by partial write ({nbits} bits)"
+    w7 = g.word(7)
+    await t.xfer_bits(bits([R.CMD_WRITE_IMEM, 7] + list(w7.to_bytes(3, "big")) + [0x0F, 0xFF, 0xFF],
+                           16 + 24 + 23))
+    model[7] = w7
+    await T.run(dut, d, model, what="IMEM after partial writes")
 
     # TXF write cut after 1 byte: nothing pushed
     await t.xfer_bits(bits([R.CMD_TXF_WRITE, 2, 0xBE, 0xEF], 24))
@@ -281,16 +285,47 @@ async def test_cs_abort(dut):
 async def test_unknown_cmd(dut):
     """Unknown CMD: rest of transaction ignored, MISO = 0 (spec 2)."""
     d, t, chk = await setup(dut)
-    await d.write_imem(3, [0x0ABCD])
-    for cmd in (0x00, 0x08, 0x09, 0x10, 0x41, 0x81, 0xFF):
+    model = dict(enumerate(T.WordGen(random.Random(SEED + 9)).words(0, R.IMEM_DEPTH)))
+    await d.write_imem(0, [model[a] for a in range(R.IMEM_DEPTH)])
+    for cmd in (0x00, 0x02, 0x08, 0x09, 0x10, 0x41, 0x81, 0xFF):
         # payload looks like WRITE_REG CTRL=0x000F and WRITE_IMEM 3
         payload = bytes([0x01, 0x03, 0x01, 0x00, 0x0F, 0x03, 0x01, 0x00, 0x0F, 0x00, 0x00, 0x00])
         rx = await t.xfer(bytes([cmd]) + payload)
         assert rx == bytes(len(rx)), f"CMD {cmd:#04x}: MISO not 0: {rx.hex()}"
         assert await d.read1(R.CTRL) == 0, f"CMD {cmd:#04x} changed CTRL"
-        assert await d.read_imem(3, 1) == [0x0ABCD], f"CMD {cmd:#04x} changed IMEM"
         fstat, flags = await flags_and_fstat(d)
         assert (fstat, flags) == (0x0F00, 0), f"CMD {cmd:#04x}: FSTAT {fstat:#x} FLAGS {flags:#x}"
+    # the payload's WRITE_IMEM 3 lookalike (0x0F0000 = illegal op 15) was not applied
+    await T.run(dut, d, model, what="IMEM after unknown commands")
+    chk.check()
+
+
+@cocotb.test()
+async def test_read_imem_removed(dut):
+    """Spec v1.5: 0x02 (formerly READ_IMEM) is an unknown command. With every
+    IMEM word non-zero, MISO stays 0 for all ARG values tried, and the
+    following transactions (register read/write, IMEM write) work."""
+    d, t, chk = await setup(dut)
+    g = T.WordGen(random.Random(SEED + 10))
+    model = dict(enumerate(g.words(0, R.IMEM_DEPTH)))
+    assert all(model.values()), "IMEM words must be non-zero for this test"
+    await d.write_imem(0, [model[a] for a in range(R.IMEM_DEPTH)])
+    for arg in (0, 1, 17, 31, 0x45):
+        rx = await d.transaction(0x02, arg, nread=3 * 8)
+        assert rx == bytes(len(rx)), f"CMD 0x02 ARG {arg:#04x}: MISO not 0: {rx.hex()}"
+        assert await d.read1(R.ID) == R.ID_VALUE, f"after CMD 0x02 ARG {arg:#04x}"
+    # 0x02 followed by WRITE_IMEM-looking bytes: ignored
+    rx = await t.xfer(bytes([0x02, 0x05]) + bytes([0x01, 0x05, 0x0F, 0xFF, 0xFF]) + bytes(6))
+    assert rx == bytes(len(rx)), f"CMD 0x02: MISO not 0: {rx.hex()}"
+    st = R.lane_addr(1, "START")
+    await d.write_reg(st, 0x15)
+    assert await d.read1(st) == 0x15
+    fstat, flags = await flags_and_fstat(d)
+    assert (fstat, flags) == (0x0F00, 0), f"FSTAT {fstat:#x} FLAGS {flags:#x}"
+    ws = g.words(5, 2)
+    await d.write_imem(5, ws)
+    model.update({5: ws[0], 6: ws[1]})
+    await T.run(dut, d, model, what="IMEM after CMD 0x02")
     chk.check()
 
 
@@ -411,15 +446,18 @@ async def test_sck_max_rate_phases(dut):
     """f_SCK = f_clk/10 exactly, at several phase offsets of SCK vs clk."""
     d, t, chk = await setup(dut, sck_half_period_ns=5 * CLK_NS)
     rng = random.Random(SEED + 3)
+    g = T.WordGen(rng)
+    model = dict(enumerate(g.words(0, R.IMEM_DEPTH)))
+    await d.write_imem(0, [model[a] for a in range(R.IMEM_DEPTH)])
     for off in (0, 1, 5, 7, 10, 13, 19):
         await ClockCycles(dut.clk, 1)
         if off:
             await Timer(off, unit="ns")
-        words = [rng.getrandbits(20) for _ in range(8)]
-        a = rng.randrange(64)
+        a = rng.randrange(R.IMEM_DEPTH)
+        words = g.words(a, 8)
         await d.write_imem(a, words)
-        got = await d.read_imem(a, 8)
-        assert got == words, f"offset {off} ns: " + _diff("IMEM", words, got)
+        model.update({(a + i) % R.IMEM_DEPTH: w for i, w in enumerate(words)})
+        await T.run(dut, d, model, what=f"offset {off} ns")
         v = rng.getrandbits(16)
         st = R.lane_addr(2, "SHIFTCTRL")
         await d.write_reg(st, v)
@@ -453,17 +491,19 @@ async def test_back_to_back(dut):
     """Transactions separated by only 3 clk of CS_N high (and 3 clk setup/hold)."""
     d, t, chk = await setup(dut, cs_high_ns=3 * CLK_NS, cs_setup_ns=3 * CLK_NS, cs_hold_ns=3 * CLK_NS)
     rng = random.Random(SEED + 4)
-    model = {}
+    g = T.WordGen(rng)
+    imem = dict(enumerate(g.words(0, R.IMEM_DEPTH)))
+    await d.write_imem(0, [imem[a] for a in range(R.IMEM_DEPTH)])
     for i in range(12):
         a = R.lane_addr(i % 4, "START")
-        v = rng.getrandbits(6)
+        v = rng.getrandbits(5)
         await d.write_reg(a, v)
-        model[a] = v
-        w = rng.getrandbits(20)
+        w = g.word(i)
         await d.write_imem(i, [w])
+        imem[i] = w
         assert await d.read1(a) == v, f"iter {i}: START"
-        assert await d.read_imem(i, 1) == [w], f"iter {i}: IMEM"
         assert await d.read1(R.ID) == R.ID_VALUE, f"iter {i}: ID"
+    await T.run(dut, d, imem, what="IMEM after back-to-back writes")
     chk.check()
 
 
@@ -472,18 +512,19 @@ async def test_reload_after_reset(dut):
     """Load, reset (simulated deselect / power loss, also mid-transaction), reload."""
     d, t, chk = await setup(dut)
     rng = random.Random(SEED + 5)
+    g = T.WordGen(rng)
 
     def image(words, regs):
         return {"imem": [{"addr": a, "word": w} for a, w in enumerate(words)],
                 "regs": [{"addr": a, "value": v} for a, v in regs], "enable_mask": 0}
 
-    w1 = [rng.getrandbits(20) for _ in range(64)]
+    w1 = g.words(0, R.IMEM_DEPTH)
     regs1 = [(R.LANE0_CLKDIV_INT, 0x0042), (R.LANE0_START, 0x11), (R.TDC1_WINDOW, 0x0123),
              (R.OWNER_HI, 0xE4E4)]
     await d.load(image(w1, regs1))
-    assert await d.read_imem(0, 64) == w1
     for a, v in regs1:
         assert await d.read1(a) == v, f"reg 0x{a:02X} after first load"
+    await T.run(dut, d, dict(enumerate(w1)), what="IMEM after first load")
 
     # reset in the middle of a transaction (CS_N low, a few bits clocked)
     from vernier.transport import CSN_BIT, SCK_BIT
@@ -508,13 +549,12 @@ async def test_reload_after_reset(dut):
     fstat, flags = await flags_and_fstat(d)
     assert (fstat, flags) == (0x0F00, 0)
 
-    w2 = [rng.getrandbits(20) for _ in range(64)]
+    w2 = [T.complement(w) for w in w1]  # every word differs from the first load
     regs2 = [(R.LANE3_EXECCTRL, 0x8FC5), (R.FDLY, 0x8123)]
     await d.load(image(w2, regs2))
-    got = await d.read_imem(0, 64)
-    assert got == w2, _diff("IMEM after reload", w2, got)
     for a, v in regs2:
         assert await d.read1(a) == v, f"reg 0x{a:02X} after reload"
+    await T.run(dut, d, dict(enumerate(w2)), what="IMEM after reload")
     chk.check()
 
 
@@ -523,7 +563,7 @@ async def test_load_runs_program(dut):
     """Loader order (spec 10.2): RESTART then EN. Program on lane 2 from START=4:
     set x,7 ; set y,9 ; jmp self. After load: X=7, Y=9, PC=6, EN=lane 2."""
     d, t, chk = await setup(dut)
-    await d.write_imem(0, [i_jmp(0)] * 64)
+    await d.write_imem(0, [i_jmp(0)] * R.IMEM_DEPTH)
     img = {"imem": [{"addr": 4, "word": i_set("x", 7)}, {"addr": 5, "word": i_set("y", 9)},
                     {"addr": 6, "word": i_jmp(6)}],
            "regs": [{"addr": R.LANE2_START, "value": 4}], "enable_mask": 0b0100}

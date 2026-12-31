@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Register map tests, written from docs/spec.md v1.1 section 3 (and 5.9 for INSTR_*).
+"""Register map tests, written from docs/spec.md v1.5 section 3 (and 5.9 for INSTR_*).
 
 Expected values come only from the table in tools/vernier/regs.py, which mirrors spec 3.
 Run: cd test && make COCOTB_TEST_MODULES=test_regs
@@ -144,7 +144,7 @@ async def test_ctrl(dut):
     """CTRL: only EN [3:0] reads back; W1P bits read 0; RESTART, TB_RST work."""
     d, t, chk = await setup(dut)
     # self-loops everywhere so enabled lanes do nothing visible
-    await d.write_imem(0, [i for i in range(64)])  # op 0 cond 0 addr i = JMP i
+    await d.write_imem(0, [i for i in range(R.IMEM_DEPTH)])  # op 0 cond 0 addr i = JMP i
     for v in (0x0005, 0x000A, 0x000F, 0x0000):
         await d.write_reg(R.CTRL, v)
         assert await d.read1(R.CTRL) == v, f"CTRL.EN wrote {h(v)}"
@@ -157,11 +157,12 @@ async def test_ctrl(dut):
         v = await d.read1(R.CTRL)
         assert v == 0, f"CTRL bit {bit} (W1P/unused) reads back: {h(v)}"
 
-    # RESTART: PC <- START, even with EN = 0
-    await d.write_reg(R.LANE3_START, 0x2A)
+    # RESTART: PC <- START, even with EN = 0 (START and PC are 5 bits, spec v1.5)
+    await d.write_reg(R.LANE3_START, 0x3A)
+    assert await d.read1(R.LANE3_START) == 0x1A, "START keeps only 5 bits"
     await d.write_reg(R.CTRL, 1 << (R.CTRL_RESTART_SHIFT + 3))
     pc = await d.read1(R.LANE3_PC)
-    assert pc & R.LANE_PC_PC_MASK == 0x2A, f"lane 3 PC after RESTART: {h(pc)}"
+    assert pc == 0x1A, f"lane 3 PC after RESTART: {h(pc)} (expected 0x001a)"
     assert await d.read1(R.LANE0_PC) & R.LANE_PC_PC_MASK == 0, "lane 0 restarted by lane 3 pulse"
 
     # TB_RST
