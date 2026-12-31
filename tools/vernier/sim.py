@@ -31,6 +31,17 @@ async def reset(dut, cycles: int = 10, settle: int = 8) -> None:
     from cocotb.types import LogicArray
 
     dut.ena.value = 1
+    # A test may leave the testbench's external uio drivers in any state (bus
+    # models change uio_in_oe / ext_pull_low). Restore the tb.v defaults so
+    # every test starts from the same pins, whatever ran before it.
+    if hasattr(dut, "ext_pull_low"):
+        dut.ext_pull_low.value = 0
+    if hasattr(dut, "uio_in_oe"):
+        # tb.v default: 0xFF in 4-state simulators (uio_in = Z means released),
+        # 0x00 in 2-state Verilator (it cannot hold Z).
+        import cocotb
+        two_state = "verilator" in (cocotb.SIM_NAME or "").lower()
+        dut.uio_in_oe.value = 0 if two_state else 0xFF
     cur = dut.ui_in.value
     v = LogicArray(0, 8) if not cur.is_resolvable else LogicArray(cur)
     v[SCK_BIT] = 0
