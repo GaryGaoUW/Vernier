@@ -5,8 +5,10 @@ model (test/models/i2c.py, NXP UM10204 standard-mode timing) on the pull-up
 bus of test/tb.v (uio_bus_model).
 
 Host command words (from programs/i2c_master.vasm):
-  START 0x0000, STOP 0x4000, WRITE 0x8000 | byte << 6  -> pushes ACK bit (0 = ACK)
-  READ 0xC000 | ack << 13                             -> pushes byte in [7:0]
+  START 0x0008, STOP 0x0010
+  WRITE 0x8000 | (~byte & 0xFF) << 4, READ 0x8000 | ack << 3 (ack=1: drive ACK)
+  -> each WRITE/READ pushes one word: [8:1] byte seen on SDA, [0] SDA in the
+     ACK clock (0 = ACK); [15:9] = 0. For a WRITE [8:1] echoes the byte sent.
 
 Run: cd test && make COCOTB_TEST_MODULES=test_proto_i2c SIM_BUILD=sim_build/v3
 """
@@ -25,19 +27,47 @@ SEED = 0x12C
 LANE = 3
 ADDR = 0x50
 
-START, STOP = 0x0000, 0x4000
+START, STOP = 0x0008, 0x0010
 
 
 def WR(b):
-    return 0x8000 | ((b & 0xFF) << 6)
+    return 0x8000 | ((~b & 0xFF) << 4)
 
 
 def RD(ack):
-    return 0xC000 | ((1 if ack else 0) << 13)
+    return 0x8000 | ((1 if ack else 0) << 3)
 
 
 def n_responses(cmds):
     return sum(1 for c in cmds if c & 0x8000)
+
+
+def ack_bits(resp):
+    """SDA in the ACK clock of each byte (0 = ACK)."""
+    assert all(w >> 9 == 0 for w in resp), f"response bits [15:9] not 0: {[hex(w) for w in resp]}"
+    return [w & 1 for w in resp]
+
+
+def bus_bytes(resp):
+    """Byte seen on SDA during each byte transfer (echo for a WRITE)."""
+    assert all(w >> 9 == 0 for w in resp), f"response bits [15:9] not 0: {[hex(w) for w in resp]}"
+    return [(w >> 1) & 0xFF for w in resp]
+
+
+def check_write_resp(resp, sent, acks, tag=""):
+    """WRITE responses: ACK bits as expected and SDA echoes the bytes sent."""
+    assert ack_bits(resp) == acks, f"{tag}ACK bits {ack_bits(resp)}, expected {acks} (0 = ACK)"
+    assert bus_bytes(resp) == sent, f"{tag}SDA echo {[hex(b) for b in bus_bytes(resp)]} != sent {[hex(b) for b in sent]}"
+
+
+def check_read_resp(resp, addr, reg, expect, tag=""):
+    """read_cmds() responses: 3 WRITEs ACKed, then the bytes read; the
+    controller ACKs all but the last byte (NACK), visible in bit 0."""
+    check_write_resp(resp[:3], [addr << 1, reg, (addr << 1) | 1], [0, 0, 0], tag)
+    n = len(expect)
+    got = bus_bytes(resp[3:])
+    assert got == list(expect), f"{tag}read back {[hex(b) for b in got]} != {[hex(b) for b in expect]}"
+    assert ack_bits(resp[3:]) == [0] * (n - 1) + [1], f"{tag}controller ACK/NACK bits {ack_bits(resp[3:])}"
 
 
 async def i2c_run(host, lane, cmds, timeout_ns=None):
@@ -142,18 +172,16 @@ async def test_i2c_write_then_read(dut):
     rng = random.Random(SEED)
     host, bus, target, odm, scl = await i2c_setup(dut)
     data = [rng.randrange(256) for _ in range(4)]
-    acks = await i2c_run(host, LANE, write_cmds(ADDR, 0x10, data))
-    assert acks == [0] * 6, f"write: ACK words {acks} (0 = ACK expected for address, pointer, 4 data)"
+    resp = await i2c_run(host, LANE, write_cmds(ADDR, 0x10, data))
+    # ACK expected for address, pointer, 4 data
+    check_write_resp(resp, [ADDR << 1, 0x10] + data, [0] * 6, "write: ")
     assert list(target.regs[0x10:0x14]) == data, f"target regs {list(target.regs[0x10:0x14])} != {data}"
 
     # make the target content distinct from what the host wrote
     target.regs[0x13] ^= 0xFF
     expect = list(target.regs[0x10:0x14])
     resp = await i2c_run(host, LANE, read_cmds(ADDR, 0x10, 4))
-    assert resp[:3] == [0, 0, 0], f"read: ACK words {resp[:3]}"
-    got = [w & 0xFF for w in resp[3:]]
-    assert got == expect, f"read back {[hex(b) for b in got]} != {[hex(b) for b in expect]}"
-    assert all(w >> 8 == 0 for w in resp[3:]), [hex(w) for w in resp]
+    check_read_resp(resp, ADDR, 0x10, expect, "read: ")
     f = await i2c_finish(dut, host, bus, target, odm, scl, "write/read")
 
     kinds = [e[0] for e in target.events]
@@ -172,14 +200,14 @@ async def test_i2c_nack(dut):
     host, bus, target, odm, scl = await i2c_setup(dut, nack_data_after=1)
     before = bytes(target.regs)
     resp = await i2c_run(host, LANE, [START, WR(0x23 << 1), STOP])
-    assert resp == [1], f"wrong address: ACK word {resp}, expected [1] (NACK)"
+    check_write_resp(resp, [0x23 << 1], [1], "wrong address: ")
     resp = await i2c_run(host, LANE, [START, WR(0x23 << 1), WR(0x00), STOP])
-    assert resp == [1, 1], f"wrong address + data: {resp}"
+    check_write_resp(resp, [0x23 << 1, 0x00], [1, 1], "wrong address + data: ")
     assert bytes(target.regs) == before
     resp = await i2c_run(host, LANE, write_cmds(ADDR, 0x20, [0x11, 0x22, 0x33]))
     # address, pointer, data0 ACK; data1 (2nd data byte) NACK (nack_data_after=1);
     # the target then ignores the rest of the transfer, so data2 reads NACK too
-    assert resp == [0, 0, 0, 1, 1], f"ACK words {resp}, expected [0, 0, 0, 1, 1]"
+    check_write_resp(resp, [ADDR << 1, 0x20, 0x11, 0x22, 0x33], [0, 0, 0, 1, 1], "nack_data_after=1: ")
     assert target.regs[0x20] == 0x11 and target.regs[0x22] == 0  # data2 ignored
     await i2c_finish(dut, host, bus, target, odm, scl, "nack")
     trs = target.transactions
@@ -194,12 +222,10 @@ async def test_i2c_clock_stretching(dut):
     for mode in ("ack", "bit"):
         host, bus, target, odm, scl = await i2c_setup(dut, stretch_ns=25_000, stretch_on=mode)
         data = [rng.randrange(256) for _ in range(2)]
-        acks = await i2c_run(host, LANE, write_cmds(ADDR, 0x40, data), timeout_ns=3_000_000)
-        assert acks == [0] * 4, acks
+        resp = await i2c_run(host, LANE, write_cmds(ADDR, 0x40, data), timeout_ns=3_000_000)
+        check_write_resp(resp, [ADDR << 1, 0x40] + data, [0] * 4, f"stretch={mode} write: ")
         resp = await i2c_run(host, LANE, read_cmds(ADDR, 0x40, 2), timeout_ns=3_000_000)
-        assert resp[:3] == [0, 0, 0]
-        got = [w & 0xFF for w in resp[3:]]
-        assert got == data, f"stretch={mode}: read {got} != {data}"
+        check_read_resp(resp, ADDR, 0x40, data, f"stretch={mode} read: ")
         await i2c_finish(dut, host, bus, target, odm, scl, f"stretch={mode}")
         assert target.stretches >= (6 if mode == "ack" else 40), f"stretch={mode}: only {target.stretches} stretches"
         dut._log.info(f"I2C clock stretching ({mode}): {target.stretches} stretches, data ok")
@@ -215,11 +241,10 @@ async def test_i2c_random_registers(dut):
         reg = rng.randrange(250)
         n = rng.randrange(1, 4)
         data = [rng.randrange(256) for _ in range(n)]
-        acks = await i2c_run(host, LANE, write_cmds(ADDR, reg, data))
-        assert acks == [0] * (2 + n), acks
+        resp = await i2c_run(host, LANE, write_cmds(ADDR, reg, data))
+        check_write_resp(resp, [ADDR << 1, reg] + data, [0] * (2 + n), f"reg {reg} write: ")
         shadow[reg:reg + n] = bytes(data)
         r0 = max(0, reg - 1)
         resp = await i2c_run(host, LANE, read_cmds(ADDR, r0, n + 1))
-        got = [w & 0xFF for w in resp[3:]]
-        assert got == list(shadow[r0:r0 + n + 1]), f"reg {r0}: {got} != {list(shadow[r0:r0 + n + 1])}"
+        check_read_resp(resp, ADDR, r0, shadow[r0:r0 + n + 1], f"reg {r0} read: ")
     await i2c_finish(dut, host, bus, target, odm, scl, "random")
