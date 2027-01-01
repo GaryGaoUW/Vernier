@@ -1,0 +1,65 @@
+; SPI target (peripheral), mode 0 (CPOL=0, CPHA=0), 8-bit words, MSB first.
+; SCK = P8 (uio[0]), MOSI = P9 (uio[1]), CS_N = P10 (uio[2]) are inputs;
+; MISO = P11 (uio[3]) is driven only while CS_N is low (side-set on PINDIR).
+;
+; Algorithm: one byte per TX word. After CS_N falls, and after every 8th
+; bit, PULL NOBLOCK loads the next TX word (MISO byte in bits [15:8]); an
+; empty TX FIFO sends X instead (0x00 here, see below). Per bit: OUT drives
+; MISO, a poll loop waits for SCK high, IN samples MOSI, WAIT waits for SCK
+; low. After 8 bits PUSH NOBLOCK writes the received byte (bits [7:0] of
+; the RX word; [15:8] are 0 except after an aborted byte, see below). A full
+; RX FIFO drops the byte: the lane never stalls on the host.
+;
+; CS_N rising edge (end of frame, or abort at any bit): the lane cannot wait
+; for two pins at once, so TDC channel 0 watches CS_N (rising edges only).
+; The SCK-high poll loop also reads TDCF0 (MOV Y, pops the event; 0 while no
+; event is pending) and leaves the byte as soon as CS_N has risen. So a frame
+; may end after any number of bits: the partial byte is not pushed (its bits
+; stay in ISR[15:8] of the next pushed word, so the host masks [7:0]); the
+; partial TX byte is dropped; the next frame starts with a fresh TX word.
+; X is never written (0), so the fill byte is 0x00.
+; The byte after the last byte of a frame is loaded at the last SCK falling
+; edge (mode 0 needs MISO before the first rising edge), so a TX word queued
+; for the next frame before CS_N rises is dropped: queue one frame at a time.
+;
+; Timing (clk = 50 MHz, clkdiv 1, 2-FF input synchroniser = 2 clk):
+;   MISO valid <= 7 clk (140 ns) after SCK falls (byte boundary; 5 clk
+;   inside a byte) and <= 5 clk (100 ns) after CS_N falls;
+;   SCK high is seen <= 5 clk after it rises (3-instruction poll loop);
+;   IN takes MOSI as it was 20..80 ns after the rise (MOSI hold >= 80 ns);
+;   SCK high must last >= 4 clk (80 ns) to be seen.
+;   Max f_SCK with 50 % duty: SCK low >= 140 ns + controller MISO setup
+;   -> 3.3 MHz at tSU = 10 ns; tested at 2.5 MHz and 3.125 MHz (4.17 MHz
+;   fails: the first bit of the 2nd byte arrives after the sampling edge).
+;   CS_N lead (fall to first SCK rise) >= 100 ns + MISO setup. CS_N high
+;   time + lead >= 200 ns: the CS_N-rise event (TDC latency, spec 6.2) must
+;   reach the poll loop before the next frame's first SCK rise.
+; Resources: 10 instructions, 1 lane, TDC channel 0 (owner = lane),
+; 4 pins (3 in, 1 out), TX + RX FIFO, no events.
+.define LANE 0
+.define SCK 8
+.define MOSI 9
+.define CS 10
+.define MISO 11
+
+.program spi_target
+.side_set 1 opt pindirs
+sample:
+    in pins, 1                  ; MOSI
+    wait 0 gpio SCK             ; falling edge
+    jmp !osre, bit              ; < 8 bits shifted out (pull_thr = 8)
+    push noblock                ; received byte -> RX FIFO (dropped if full)
+.wrap_target
+byte:
+    pull noblock        side 1  ; MISO byte (or X) -> OSR; drive MISO
+bit:
+    out pins, 1                 ; MISO = next bit
+rise:
+    jmp pin, sample             ; SCK high (jmp_pin = SCK)
+    mov y, tdcf0                ; CS_N rose? (0 = no event; pops)
+    jmp !y, rise
+idle:
+    wait 0 gpio CS      side 0  ; release MISO, wait for the next frame
+.wrap
+.lane LANE clkdiv=1 out_base=MISO out_count=1 side_base=MISO in_base=MOSI jmp_pin=SCK pull_thr=8 owns=MISO start=idle
+.tdc 0 src=CS owner=LANE window=383 en=1 rise=1 fall=0 glitch=0
