@@ -1,0 +1,59 @@
+# Firmware x RTL: programs/spi_master.vasm on vn_lane, symbolic byte, MISO
+# and CLKDIV, proven by k-induction. Run through scripts/formal.sh, which
+# generates gen/spi_master.vh first (python formal/fw/gen_fw.py).
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 24
+cover: mode cover
+cover: depth 70
+multiclock off
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal vn_util.v vn_lane.v
+prove: read -formal spi_master_fv.v
+cover: read -formal -DSPI_KMIN=1 -DSPI_KMAX=1 -DSPI_NOFRAC spi_master_fv.v
+hierarchy -top spi_master_fv
+proc -norom
+flatten
+connect -nounset -set m_pc \dut.pc
+connect -nounset -set m_delay \dut.delay
+connect -nounset -set m_osr_cnt \dut.osr_cnt
+connect -nounset -set m_isr_cnt \dut.isr_cnt
+connect -nounset -set m_x \dut.x
+connect -nounset -set m_y \dut.y
+connect -nounset -set m_osr \dut.osr
+connect -nounset -set m_isr \dut.isr
+connect -nounset -set m_div_acc \dut.div_acc
+connect -nounset -set m_div_cmp \dut.div_cmp
+connect -nounset -set m_forced \dut.forced_pend
+connect -nounset -set m_halted \dut.halted
+connect -nounset -set m_ewait \dut.ewait
+connect -nounset -set m_ir \dut.ir
+connect -nounset -set m_c0 \dut.clkdiv_int
+connect -nounset -set m_c1 \dut.clkdiv_frac
+connect -nounset -set m_c2 \dut.execctrl
+connect -nounset -set m_c3 \dut.shiftctrl
+connect -nounset -set m_c4 \dut.pinctrl0
+connect -nounset -set m_c5 \dut.pinctrl1
+connect -nounset -set m_c6 \dut.start_pc
+connect -nounset -set m_c8 \dut.instr_hi
+connect -nounset -set m_twp \dut.u_txf.wp
+connect -nounset -set m_trp \dut.u_txf.rp
+connect -nounset -set m_tmem0 \dut.u_txf.mem[0]
+connect -nounset -set m_rwp \dut.u_rxf.wp
+connect -nounset -set m_rrp \dut.u_rxf.rp
+connect -nounset -set m_rmem0 \dut.u_rxf.mem[0]
+prep -top spi_master_fv
+
+[files]
+../../src/vn_util.v
+../../src/vn_lane.v
+../gen/spi_master.vh
+spi_master_fv.v
