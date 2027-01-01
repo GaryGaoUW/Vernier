@@ -1,0 +1,64 @@
+# vn_lane with free inputs against a reference decoder (spec §4, §5, §12).
+# ewait / haltflag: optional spec checks that currently fail (see README).
+[tasks]
+prove
+cover
+ewait
+haltflag
+
+[options]
+prove: mode prove
+prove: depth 2
+cover: mode cover
+cover: depth 14
+ewait: mode bmc
+ewait: depth 12
+haltflag: mode bmc
+haltflag: depth 12
+multiclock off
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal vn_util.v
+read -formal vn_lane.v
+prove: read -formal lane_fv.v
+cover: read -formal lane_fv.v
+ewait: read -formal -DLANE_EWAIT lane_fv.v
+haltflag: read -formal -DLANE_HALTFLAG lane_fv.v
+hierarchy -top lane_fv
+proc -norom
+flatten
+connect -nounset -set m_pc \dut.pc
+connect -nounset -set m_start_pc \dut.start_pc
+connect -nounset -set m_x \dut.x
+connect -nounset -set m_y \dut.y
+connect -nounset -set m_isr \dut.isr
+connect -nounset -set m_osr \dut.osr
+connect -nounset -set m_isr_cnt \dut.isr_cnt
+connect -nounset -set m_osr_cnt \dut.osr_cnt
+connect -nounset -set m_delay \dut.delay
+connect -nounset -set m_div_acc \dut.div_acc
+connect -nounset -set m_div_cmp \dut.div_cmp
+connect -nounset -set m_halted \dut.halted
+connect -nounset -set m_stalled \dut.stalled
+connect -nounset -set m_ewait \dut.ewait
+connect -nounset -set m_forced \dut.forced_pend
+connect -nounset -set m_ir \dut.ir
+connect -nounset -set m_cint \dut.clkdiv_int
+connect -nounset -set m_cfrac \dut.clkdiv_frac
+connect -nounset -set m_execctrl \dut.execctrl
+connect -nounset -set m_shiftctrl \dut.shiftctrl
+connect -nounset -set m_pinctrl0 \dut.pinctrl0
+connect -nounset -set m_pinctrl1 \dut.pinctrl1
+connect -nounset -set m_instr_hi \dut.instr_hi
+connect -nounset -set m_tx_pop \dut.lane_tx_pop
+connect -nounset -set m_rx_push \dut.lane_rx_push
+connect -nounset -set m_tx_data \dut.tx_data
+prep -top lane_fv
+
+[files]
+../../src/vn_util.v
+../../src/vn_lane.v
+lane_fv.v
