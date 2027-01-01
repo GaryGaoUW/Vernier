@@ -1,0 +1,43 @@
+; 1-Wire master, standard speed (open drain on uio, external pull-up).
+; DQ = P12 (uio[4]). The line is pulled low by setting its PINDIR to 1 and
+; released by setting it to 0 (pin_out stays 0, so the program can never
+; drive the line high).
+;
+; Algorithm: a time-slot sequencer. One lane tick = 2 us (clkdiv 100; the
+; delays below are in ticks). Every slot lasts 34 ticks = 68 us and is
+; described by 3 bits from the TX FIFO:
+;   p0  DQ at t = 0 us   (1 = pull low: start of a slot)
+;   p1  DQ at t = 6 us
+;   DQ is sampled at t = 10 us (1 bit into the ISR)
+;   p2  DQ at t = 62 us .. 68 us
+; so the host builds every 1-Wire operation from slots:
+;   write 1 / read slot   p = 1,0,0   low 6 us (tLOW1), sample at 10 us (< tRDV)
+;   write 0               p = 1,1,0   low 62 us (tLOW0), recovery 6 us
+;   idle (no slot)        p = 0,0,0   line released for 68 us
+;   reset low             p = 1,1,1   line stays low across the slot boundary
+; Reset + presence: 8 x (1,1,1), then (1,0,0) releases DQ 550 us after it fell
+; (tRSTL), the next (0,0,0) samples 72 us after the release (presence pulse:
+; 0 = device present), then >= 7 more idle slots complete tRSTH >= 480 us.
+;
+; Host words (TX FIFO): 5 slots per word, slot k in bits [3k+2:3k]
+; (p0 = bit 3k, p1 = bit 3k+1, p2 = bit 3k+2), bit 15 ignored. Pad the last
+; word with idle slots. Every word returns one RX word with the 5 samples in
+; bits [15:11] (slot 0 in bit 11). For a write slot the sample echoes the bit
+; on the line; a read is a write-1 slot.
+; Resources: 4 instructions, 1 lane, 1 pin (P12), TX + RX FIFO, no events.
+; Autopull at 15 bits / autopush at 5 bits: the lane stalls (line released,
+; except inside a reset low) only between words when the TX FIFO is empty.
+; The RX FIFO must not fill up (the host reads within 4 words = 1.36 ms),
+; otherwise the 5th sample stalls inside a slot.
+; Rate: 68 us per bit (14.7 kbit/s), 544 us per byte.
+.define LANE 3
+.define DQ 12
+
+.program onewire_master
+.wrap_target
+    out pindirs, 1      [2]     ; t = 0: p0 (autopull every 5 slots)
+    out pindirs, 1      [1]     ; t = 6 us: p1
+    in pins, 1          [25]    ; t = 10 us: sample DQ (autopush every 5 slots)
+    out pindirs, 1      [2]     ; t = 62 us: p2, slot ends at 68 us
+.wrap
+.lane LANE clkdiv=SYSCLK/500000 out_base=DQ out_count=1 in_base=DQ in_shr=1 out_shr=1 autopull=1 pull_thr=15 autopush=1 push_thr=5 owns=DQ
