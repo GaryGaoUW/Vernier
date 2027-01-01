@@ -39,9 +39,9 @@ class SpecVernier(Vernier):
     """ISS with one correction to match docs/spec.md section 12 and the RTL
     (src/vn_tdc.v: fine_word = valid ? fine_q : 0): "the TDCF read returns 0
     while not valid". The ISS (test/iss/model.py, MOV src 9/11) returns the
-    stored word with only bit 15 cleared after a pop. Reported, not fixed here
-    (test/iss is not owned by these tests). spi_target relies on the spec
-    behaviour (its CS_N poll loop tests TDCF0 == 0)."""
+    stored word with only bit 15 cleared after a pop. Since fixed in the ISS
+    (test/iss/model.py); the override is kept as a no-op guard. spi_target relies
+    on the spec behaviour (its CS_N poll loop tests TDCF0 == 0)."""
 
     def step(self, inputs=None):
         for t in self.tdc:

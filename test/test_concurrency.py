@@ -4,7 +4,7 @@
     lane 0  uart_tx     TX  = P0  (uo_out[0])            115200 Bd
     lane 1  uart_rx     RX  = P0  (ui_in[0])             115200 Bd
     lane 2  spi_master  SCK/MOSI/CS = P1/P2/P3 (uo_out), MISO = P9 (uio[1]), mode 0
-    lane 3  i2c_master  SDA = P10 (uio[2]), SCL = P11 (uio[3]), open drain, 100 kHz
+    lane 3  i2c_master  SDA = P10 (uio[2]), SCL = P11 (uio[3]), open drain, 95 kHz (program default)
 
 The four .vasm files are concatenated and assembled as one source (vasm
 assembles one file into one image; programs are laid out back to back) and
