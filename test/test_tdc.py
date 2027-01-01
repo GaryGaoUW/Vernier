@@ -38,7 +38,7 @@ from cocotb.utils import get_sim_time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from calib import DensityCalibration, nominal_lut, taps_per_period, transitions  # noqa: E402
-from vasm import assemble  # noqa: E402
+from vasm import assemble, assemble_file  # noqa: E402
 from vernier import regs as R  # noqa: E402
 from vernier.sim import setup  # noqa: E402
 
@@ -976,6 +976,35 @@ async def test_wait_tdc_stream(dut):
         assert tuple(fifo) == last == exp, \
             f"edge {i}: FIFO {[hex(x) for x in fifo]} LAST {[hex(x) for x in last]} model {exp}"
         assert pc & 0x1F == 0 and pc & (1 << 8), f"lane 2 should stall on WAIT at PC 0: {pc:04x}"
+    flags = await b.d.read1(R.FLAGS)
+    assert not flags & 0x3000, f"overrun in streaming: {flags:04x}"
+
+
+@cocotb.test()
+async def test_tdc_stream_program(dut):
+    """programs/tdc_stream.vasm itself (channel 0 on uio_in[0], lane 0): the
+    two RX FIFO words per edge equal the model's (coarse, fine word)."""
+    b = await bench(dut)
+    ln = b.lines[0]
+    rng = random.Random(SEED + 6)
+    b.drv.uio_set(0, 0)
+    await ClockCycles(dut.clk, 4)
+    path = Path(__file__).resolve().parents[1] / "programs" / "tdc_stream.vasm"
+    img = assemble_file(str(path), 50e6, {"WINDOW": ln.w_safe})
+    await b.d.load({"imem": img.imem, "regs": img.regs, "enable_mask": img.enable_mask})
+    v = 0
+    for i in range(10):
+        delta = rng.randint(200, 19800)
+        while not ln.safe(delta):
+            delta += 1
+        v ^= 1
+        nxt = (now_ps() // T + 3) * T
+        await b.edge_at(nxt - delta, lambda vv=v: b.drv.uio_set(0, vv))
+        E, k = ln.detect(nxt - delta)
+        await ClockCycles(dut.clk, 12)
+        fifo = await b.d.rxf_read(0, 2)
+        exp = (b.tb_at(E), fw(k, v))
+        assert tuple(fifo) == exp, f"edge {i}: FIFO {[hex(x) for x in fifo]} model {exp}"
     flags = await b.d.read1(R.FLAGS)
     assert not flags & 0x3000, f"overrun in streaming: {flags:04x}"
 
