@@ -24,6 +24,7 @@ module vn_host #(
     output reg  [   19:0] imem_wdata,
     // registers
     output reg            reg_we,
+    output reg            reg_we_ctrl,  // reg_we for address 0x01 (CTRL), pre-decoded
     output reg  [    7:0] reg_waddr,
     output reg  [   15:0] reg_wdata,
     output wire [    7:0] reg_raddr,
@@ -120,6 +121,7 @@ module vn_host #(
       imem_waddr <= {PCW{1'b0}};
       imem_wdata <= 20'd0;
       reg_we     <= 1'b0;
+      reg_we_ctrl <= 1'b0;
       reg_waddr  <= 8'd0;
       reg_wdata  <= 16'd0;
       txf_push   <= 1'b0;
@@ -129,6 +131,7 @@ module vn_host #(
     end else begin
       imem_we  <= 1'b0;
       reg_we   <= 1'b0;
+      reg_we_ctrl <= 1'b0;
       txf_push <= 1'b0;
       rxf_pop  <= 1'b0;
       rxf_unf  <= 1'b0;
@@ -190,6 +193,7 @@ module vn_host #(
                 CMD_WREG: begin
                   if (wb == 2'd1) begin
                     reg_we    <= 1'b1;
+                    reg_we_ctrl <= (ptr == 8'h01);
                     reg_waddr <= ptr;
                     reg_wdata <= {wacc[7:0], rx_byte};
                     ptr       <= ptr + 8'd1;

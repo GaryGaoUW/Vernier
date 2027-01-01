@@ -42,7 +42,7 @@ module tt_um_garygaouw_vernier (
   wire           imem_we;
   wire [PCW-1:0] imem_waddr;
   wire [   19:0] imem_wdata;
-  wire           reg_we;
+  wire           reg_we, reg_we_ctrl;
   wire [7:0] reg_waddr, reg_raddr;
   wire [15:0] reg_wdata;
   reg  [15:0] reg_rdata;
@@ -69,6 +69,7 @@ module tt_um_garygaouw_vernier (
       .imem_waddr(imem_waddr),
       .imem_wdata(imem_wdata),
       .reg_we    (reg_we),
+      .reg_we_ctrl(reg_we_ctrl),
       .reg_waddr (reg_waddr),
       .reg_wdata (reg_wdata),
       .reg_raddr (reg_raddr),
@@ -86,7 +87,9 @@ module tt_um_garygaouw_vernier (
   );
 
   wire wr_glb = reg_we && (reg_waddr[7:4] == 4'h0);
-  wire wr_ctrl = wr_glb && (reg_waddr[3:0] == 4'h1);
+  // CTRL pulses (RESTART/FCLR/TB_RST/DIV_RST) reach every lane: use the host's
+  // registered CTRL-write strobe instead of decoding the address here.
+  wire wr_ctrl = reg_we_ctrl;
 
   // ---------------------------------------------------------------------------
   // Global registers
