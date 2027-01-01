@@ -3,7 +3,7 @@
 from . import regs
 from .device import Device, snapshot_to_taps
 from .image import Image, ImageError, as_image, load as load_image, loads as loads_image, validate
-from .transport import CocotbTransport, RecordingTransport, Transport, TransportError
+from .transport import CocotbTransport, RecordingTransport, SerialTransport, Transport, TransportError
 
 __all__ = [
     "regs",
@@ -18,5 +18,6 @@ __all__ = [
     "Transport",
     "CocotbTransport",
     "RecordingTransport",
+    "SerialTransport",
     "TransportError",
 ]

@@ -7,7 +7,7 @@ SPI mode 0, MSB first) and returns the bytes clocked in on MISO.
 from __future__ import annotations
 
 import abc
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 
 class TransportError(RuntimeError):
@@ -164,3 +164,58 @@ class CocotbTransport(Transport):
         self._set_bits(csn=1, sck=0, mosi=0)
         await Timer(self.cs_high, unit="ns")
         return rx
+
+
+class SerialTransport(Transport):
+    """Host port through the TT demo board (tools/vernier/board/vernier_host.py).
+
+    The board bit-bangs the SPI port and speaks a line protocol on its USB
+    serial port. ``port`` is a device name (needs pyserial) or any object with
+    ``write(bytes)`` and ``readline() -> bytes`` (tests use an in-memory pipe).
+    Blocking I/O inside the coroutine; meant for scripts, not event loops that
+    must stay responsive.
+    """
+
+    def __init__(self, port, baudrate: int = 115200, timeout: float = 5.0):
+        if isinstance(port, str):
+            import serial  # pyserial
+
+            self.io = serial.Serial(port, baudrate=baudrate, timeout=timeout)
+        else:
+            self.io = port
+        self.version = self._cmd("?", expect="VERNIER")
+
+    def _cmd(self, line: str, expect: str = "OK") -> str:
+        self.io.write((line + "\n").encode())
+        while True:
+            raw = self.io.readline()
+            if not raw:
+                raise TransportError(f"no reply to {line.split(' ')[0]!r} (timeout)")
+            reply = raw.decode(errors="replace").strip()
+            if reply.startswith("ERR"):
+                raise TransportError(f"board: {reply[4:]}")
+            if reply.startswith(expect):
+                return reply[len(expect):].strip()
+            # anything else (boot log, REPL echo) is skipped
+
+    async def xfer(self, tx: bytes) -> bytes:
+        rx = bytes.fromhex(self._cmd("X " + bytes(tx).hex()))
+        if len(rx) != len(tx):
+            raise TransportError(f"board returned {len(rx)} bytes for {len(tx)}")
+        return rx
+
+    # board extras ----------------------------------------------------------
+    def clock(self, hz: float) -> None:
+        self._cmd(f"C {int(hz)}")
+
+    def reset(self) -> None:
+        self._cmd("R")
+
+    def set_inputs(self, value: int) -> None:
+        """ui_in[4:0] (lane inputs P0-P4)."""
+        self._cmd(f"U {value & 0x1F:02x}")
+
+    def pins(self) -> Tuple[int, int]:
+        """(uo_out, uio_in) as read by the board."""
+        uo, uio = self._cmd("P").split()
+        return int(uo, 16), int(uio, 16)
