@@ -506,7 +506,9 @@ class Vernier:
                 v = ctx.tdc_coarse[(src - 8) >> 1]
             elif src in (9, 11):
                 c = (src - 9) >> 1
-                v = ctx.tdc_word[c]
+                # spec 12: "the TDCF read returns 0 while not valid"
+                # (RTL src/vn_tdc.v: fine_word = valid ? fine_q : 0)
+                v = ctx.tdc_word[c] if ctx.tdc_valid[c] else 0
                 if ctx.tdc_owner[c] == ln.n:
                     o.tdc_pop.append(c)
             else:
@@ -705,8 +707,8 @@ class Vernier:
             self.evt |= 1 << e
         for c in g["pop"]:
             self.tdc[c]["valid"] = False
-            # SPEC-AMBIGUITY: pop clears only the valid bit; the other bits of the word
-            # and TDCC keep their value.
+            # spec 12: pop clears only `valid`; TDCC and the stored fine bits keep
+            # their value, but a TDCF read returns 0 while not valid (MOV above).
             self.tdc[c]["word"] &= 0x7FFF
         if g["fdly"] is not None:
             self.fdly = (self.fdly & ~0x1FF) | g["fdly"]

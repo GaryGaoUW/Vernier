@@ -414,7 +414,36 @@ def test_mov_tdc_owner_pops():
     run(v, 3)
     assert (L(v).x, L(v).y) == (0x1234, 0x8105) and not v.tdc[0]["valid"]
     v.step()
-    assert L(v).isr == 0x0105  # popped: valid bit cleared, rest retained
+    # popped: TDCF reads 0 while not valid (spec 12, RTL fine_word = valid ? fine_q : 0)
+    assert L(v).isr == 0
+    assert v.tdc[0]["coarse"] == 0x1234  # TDCC keeps its value
+
+
+def test_mov_tdcf_reads_zero_when_not_valid():
+    """Spec 12: TDCF returns 0 while the pending event is not valid, before any
+    event, after the owner's pop, and for a non-owner after the owner popped;
+    TDCC keeps the coarse value of the last accepted event."""
+    tc = tdc_base(0)
+    prog = ["set x, 0", "mov x, tdcf0", "mov y, tdcf0", "mov isr, tdcf0", "mov osr, tdcc0"]
+    v = boot(prog)
+    run(v, 2)
+    assert L(v).x == 0  # no event yet
+    v = boot(prog, regs={tc: 0x0700})  # OWNER = lane 0
+    v.inject_tdc_event(0, 0x0ABC, 0x6123)
+    run(v, 5)
+    lv = L(v)
+    assert lv.x == 0xE123            # valid word (bit 15 set), popped by the owner
+    assert (lv.y, lv.isr) == (0, 0)  # not valid any more -> 0
+    assert lv.osr == 0x0ABC          # coarse retained
+    # non-owner lane 1 reads the word without popping; 0 once the owner popped
+    # (event valid after edge 1; at edge 2 the owner pops and lane 1 still sees
+    # the start-of-cycle word; at edge 4 lane 1 reads 0)
+    v = boot(["set y, 5", "mov x, tdcf0", "set y, 6", "mov y, tdcf0"], lane=1, regs={tc: 0x0700},
+             extra_lanes={0: (["set y, 1", "mov x, tdcf0"], LaneCfg(), 8, ())})
+    v.inject_tdc_event(0, 0x0001, 0x0042)
+    run(v, 4)
+    assert L(v, 0).x == 0x8042 and not v.tdc[0]["valid"]
+    assert L(v, 1).x == 0x8042 and L(v, 1).y == 0
 
 
 def test_mov_tdc_non_owner_does_not_pop():
