@@ -505,6 +505,9 @@ class Assembler:
             if "-" in part:
                 a, b = part.split("-")
                 lo, hi = self._int(a, ln, 0, 15, "pin"), self._int(b, ln, 0, 15, "pin")
+                if hi < lo:
+                    raise self.err(ln, f"empty pin range '{part}' (a-b is a range; "
+                                       f"use a define for arithmetic)")
                 pins.update(range(lo, hi + 1))
             elif part:
                 pins.add(self._int(part, ln, 0, 15, "pin"))
@@ -562,6 +565,9 @@ class Assembler:
                 pinctrl1 = g("in_base", 0, 15) | (g("side_base", 0, 15) << 4) | (side_count << 8)
                 start = p.base + (self._target(p, o["start"], Stmt(ln, "")) - p.base
                                   if "start" in o else 0)
+                if not p.base <= start < p.base + len(p.stmts):
+                    raise self.err(ln, f"start={o['start']} is outside program "
+                                       f"'{p.name}' (words {p.base}..{p.base + len(p.stmts) - 1})")
                 b = LANE_BASE + 0x10 * lane
                 regs += [{"addr": b + 0, "value": ival}, {"addr": b + 1, "value": frac},
                          {"addr": b + 2, "value": execctrl}, {"addr": b + 3, "value": shiftctrl},
