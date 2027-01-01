@@ -28,7 +28,8 @@
 ; Every command consumes 13 OSR bits (autopull threshold 13) and a byte
 ; pushes after 9 IN bits (autopush threshold 9), so no pull/push instructions.
 ;
-; One lane tick = 1/(16*FSCL) (625 ns at FSCL = 100 kHz). A bit takes 16
+; One lane tick = 1/(16*FSCL) (658 ns at the default FSCL = 95 kHz; 625 ns at
+; 100 kHz, the standard-mode limit, which also passes the model). A bit takes 16
 ; ticks without stretching: SCL low 8 ticks (5.0 us >= tLOW 4.7 us), high
 ; 8 ticks, of which at least 7 (4.375 us >= tHIGH 4.0 us) after SCL is seen
 ; high. f_SCL = FSCL (100 kHz) without stretching. tSU;STA = tSU;STO = 8 ticks
