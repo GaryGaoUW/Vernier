@@ -69,3 +69,13 @@ only the packages that `--check-docs` imports, unpinned.
 
 Helpers: zero-delay cell models for `xinit.sh`, the shared environment, and
 the report/gate logic of `synth.sh`.
+
+## sta.py
+
+Liberty-based static timing estimate on the local netlist (`runs/local/synth.v` from
+`synth.sh`). No placement: wire load is a per-fanout estimate and high-fanout nets are
+modelled as buffer trees. Use it to find structural long paths before a GDS run.
+
+    python scripts/sta.py --corner slow --top 20 --detail 3
+
+Exit status 1 if any endpoint has negative slack.
