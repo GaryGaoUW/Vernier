@@ -6,16 +6,17 @@ verification strategy (the schedule section there is out of date; IMEM is 32 wor
 ## 1. Summary
 
 - RTL complete per spec v1.6: 4 lanes, 32×20 IMEM (lane prefetch register), SPI host
-  port, 2×384-tap TDC, FDLY, ring oscillator.
-- Toolchain: `tools/vasm.py`, `tools/vernier` (loader, register table, cocotb
-  transport, `trace.py` execution-based IMEM check), `tools/calib` (TDC calibration).
-- Programs (`programs/*.vasm`): uart_tx 4, uart_rx 8, spi_master 8, i2c_master 9
-  (default 95 kHz), tdc_stream 5 instructions. All four protocols fit together in 29 words.
-- Verification: golden ISS + lockstep (`test/iss`, `test_isa.py`), host/registers,
-  protocol tests against independent bus models (`test/models`), TDC/FDLY, gate-level
-  smoke test (`test_gl.py`), X-initialisation with 0/1/random flop init
-  (`scripts/xinit.sh`). Full regression: 81/81; gate-level 3/3; X-init 5 modes × 24.
-- CI: `test` (Icarus 13.0), `docs`, and `gds` (harden, gl_test, precheck) all pass.
+  port, 2×384-tap TDC, FDLY, ring oscillator. Two lane corner cases fixed after the
+  formal run (R6, R7 below); tag `rtl-freeze` marks the final RTL.
+- Toolchain: `tools/vasm.py`, `tools/vernier` (loader, register table, cocotb and
+  demo-board transports, `trace.py`), `tools/vernier/board` (RP2350 bridge),
+  `tools/vernier_cli.py`, `tools/calib` (TDC calibration, post-layout tap delays).
+- Programs: 11 in `programs/` (`docs/programs.md`); 5 written after the RTL freeze.
+- Verification (`docs/verification.md`): RTL regression (cocotb, all modules), ISS
+  and tool unit tests, bus-model self-tests, formal (`formal/`, 16 jobs), ISA coverage
+  100 % of reachable bins, gate level and X-initialisation.
+- CI: `test` (regression + unit + model self-tests), `docs`, `formal`, and `gds`
+  (harden, gl_test, precheck).
 
 ## 2. GDS result
 
@@ -57,6 +58,9 @@ Issues found during development, with root cause and fix.
 | R3 | Yosys 0.72 crash in `fsm_extract` | Tool bug triggered by small counters in `vn_host.v` | FSM extraction disabled on those counters; `--nofsm` option |
 | R4 | TDC events right after enable | Delay line settling after EN rises | Events blanked for 7 clk after EN (spec v1.4) |
 | R5 | I2C master at 100 kHz exactly on the limit | Timing margin of the 9-instruction program | Default 95 kHz |
+| R6 | A lane moved out of `evt set … wait` by a host PC write could complete the next set-wait without setting its flag | The hidden set-wait bit was only updated by the EVT instruction (found by formal `lane`) | Every committed PC write clears it (spec §12) |
+| R7 | A second illegal instruction on a halted lane did not set FLAGS.HALT again | Flag event raised only on the halt transition (found by formal `lane`) | Event on every illegal instruction (spec §5.8) |
+| R8 | ISS returned a stale TDC fine word when no event was pending | ISS deviation from spec §12 (RTL correct) | ISS fixed |
 
 ### Verification and CI
 
@@ -65,6 +69,8 @@ Issues found during development, with root cause and fix.
 | V1 | CI tests fail depending on order | `uio` testbench drivers kept state between tests | Reset the drivers before each test |
 | V2 | TDC LUT error 27.0 ps vs 25 ps threshold in CI only | Ubuntu's Icarus 12.0 differs from the Icarus 13.0 used by gl_test | CI uses Icarus 13.0 |
 | V3 | Post-GRT STA does not predict signoff timing | See P7 | `sta.yaml` can run to `OpenROAD.STAPostPNR` with config overrides |
+| V4 | UART sweep failed at 921600 Bd only when run after other rates | Test helpers started a second `Clock` on `clk` at each bring-up | `start_clock` reuses the running clock |
+| V5 | Random ISA programs reached 46.9 % of coverage bins | First generator never produced forced instructions, halts, RESTART, most MOV forms | Coverage-directed generator v2: 100 % of 382 reachable bins |
 
 ## 4. Reproducing the checks
 
@@ -75,7 +81,9 @@ python scripts/sta.py --corner slow    # quick path ranking (no wire model, not 
 bash scripts/gl_local.sh test_gl       # gate-level smoke test on the local netlist
 bash scripts/xinit.sh test_gl,test_host
 bash scripts/check_docs.sh
-cd test && make                        # full RTL regression (~20 min)
+cd test && make                        # full RTL regression (~30 min)
+bash scripts/formal.sh                 # formal jobs (~7 min)
+bash scripts/coverage.sh               # ISA functional coverage
 ```
 
 Signoff-quality timing without a full GDS run (~1.5–2 h, variants can run in parallel):
@@ -93,8 +101,6 @@ gh workflow run sta.yaml --ref main -f to=OpenROAD.STAPostPNR \
 
 ## 6. Next steps
 
-1. RTL freeze (tag `rtl-freeze`).
-2. Post-PnR tap delays (SPEF + liberty, 3 corners) for the TDC calibration model.
-3. Programs written after the freeze (1-Wire, WS2812).
-4. Write-up: architecture, TDC method, verification, AI usage; RP2350 transport for
-   `tools/vernier`; phase-channel demo.
+1. Submission (deadline 2027-01-18 23:59 AoE).
+2. Hardware bring-up once CMOS5L chips exist: run `tools/vernier/board` on the demo
+   board, measure tap delays with `tools/calib`, compare with `docs/tdc.md` §4.
