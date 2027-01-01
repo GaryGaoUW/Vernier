@@ -1,0 +1,105 @@
+# Full top level: pin ownership, EVT ordering, TDC pop routing, flags, FDLY
+# priority (comb, every state) and reset behaviour (reset).
+[tasks]
+comb
+comb_cover
+reset
+reset_cover
+
+[options]
+comb: mode prove
+comb: depth 2
+comb_cover: mode cover
+comb_cover: depth 4
+reset: mode prove
+reset: depth 4
+reset_cover: mode cover
+reset_cover: depth 8
+multiclock off
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal vn_util.v vn_cells.v vn_host.v vn_lane.v vn_tdc.v vn_fdly_ro.v project.v
+read -formal cells_wire.v
+comb: read -formal -DTOP_COMB top_fv.v
+comb_cover: read -formal -DTOP_COMB top_fv.v
+reset: read -formal -DTOP_RESET top_fv.v
+reset_cover: read -formal -DTOP_RESET top_fv.v
+hierarchy -top top_fv
+proc -norom
+flatten
+connect -nounset -set m_po0 \dut.g_lane[0].u_lane.pin_out
+connect -nounset -set m_po1 \dut.g_lane[1].u_lane.pin_out
+connect -nounset -set m_po2 \dut.g_lane[2].u_lane.pin_out
+connect -nounset -set m_po3 \dut.g_lane[3].u_lane.pin_out
+connect -nounset -set m_pd0 \dut.g_lane[0].u_lane.pin_dir
+connect -nounset -set m_pd1 \dut.g_lane[1].u_lane.pin_dir
+connect -nounset -set m_pd2 \dut.g_lane[2].u_lane.pin_dir
+connect -nounset -set m_pd3 \dut.g_lane[3].u_lane.pin_dir
+connect -nounset -set m_es0 \dut.g_lane[0].u_lane.evt_set
+connect -nounset -set m_es1 \dut.g_lane[1].u_lane.evt_set
+connect -nounset -set m_es2 \dut.g_lane[2].u_lane.evt_set
+connect -nounset -set m_es3 \dut.g_lane[3].u_lane.evt_set
+connect -nounset -set m_ec0 \dut.g_lane[0].u_lane.evt_clr
+connect -nounset -set m_ec1 \dut.g_lane[1].u_lane.evt_clr
+connect -nounset -set m_ec2 \dut.g_lane[2].u_lane.evt_clr
+connect -nounset -set m_ec3 \dut.g_lane[3].u_lane.evt_clr
+connect -nounset -set m_tp0 \dut.g_lane[0].u_lane.tdc_pop
+connect -nounset -set m_tp1 \dut.g_lane[1].u_lane.tdc_pop
+connect -nounset -set m_tp2 \dut.g_lane[2].u_lane.tdc_pop
+connect -nounset -set m_tp3 \dut.g_lane[3].u_lane.tdc_pop
+connect -nounset -set m_fw[3] \dut.g_lane[3].u_lane.fdly_we
+connect -nounset -set m_fw[2] \dut.g_lane[2].u_lane.fdly_we
+connect -nounset -set m_fw[1] \dut.g_lane[1].u_lane.fdly_we
+connect -nounset -set m_fw[0] \dut.g_lane[0].u_lane.fdly_we
+connect -nounset -set m_fv0 \dut.g_lane[0].u_lane.fdly_val
+connect -nounset -set m_fv1 \dut.g_lane[1].u_lane.fdly_val
+connect -nounset -set m_fv2 \dut.g_lane[2].u_lane.fdly_val
+connect -nounset -set m_fv3 \dut.g_lane[3].u_lane.fdly_val
+connect -nounset -set m_halt[3] \dut.g_lane[3].u_lane.halt_evt
+connect -nounset -set m_halt[2] \dut.g_lane[2].u_lane.halt_evt
+connect -nounset -set m_halt[1] \dut.g_lane[1].u_lane.halt_evt
+connect -nounset -set m_halt[0] \dut.g_lane[0].u_lane.halt_evt
+connect -nounset -set m_forced[3] \dut.g_lane[3].u_lane.forced_pend
+connect -nounset -set m_forced[2] \dut.g_lane[2].u_lane.forced_pend
+connect -nounset -set m_forced[1] \dut.g_lane[1].u_lane.forced_pend
+connect -nounset -set m_forced[0] \dut.g_lane[0].u_lane.forced_pend
+connect -nounset -set m_tdc_pop[1] \dut.g_tdc[1].u_tdc.pop
+connect -nounset -set m_tdc_pop[0] \dut.g_tdc[0].u_tdc.pop
+connect -nounset -set m_tdc_ovr[1] \dut.g_tdc[1].u_tdc.ovr_strobe
+connect -nounset -set m_tdc_ovr[0] \dut.g_tdc[0].u_tdc.ovr_strobe
+connect -nounset -set m_tctrl0 \dut.tctrl[0]
+connect -nounset -set m_tctrl1 \dut.tctrl[1]
+connect -nounset -set m_owner_lo \dut.owner_lo
+connect -nounset -set m_owner_hi \dut.owner_hi
+connect -nounset -set m_evt \dut.evt
+connect -nounset -set m_fdly_tap \dut.fdly_tap
+connect -nounset -set m_fdly_en \dut.fdly_en
+connect -nounset -set m_miso \dut.u_host.miso
+connect -nounset -set m_reg_we \dut.u_host.reg_we
+connect -nounset -set m_reg_waddr \dut.u_host.reg_waddr
+connect -nounset -set m_reg_wdata \dut.u_host.reg_wdata
+connect -nounset -set m_fl_tdcovr \dut.fl_tdcovr
+connect -nounset -set m_fl_halt \dut.fl_halt
+connect -nounset -set m_ctrl_en \dut.ctrl_en
+connect -nounset -set m_hs0 \dut.u_host.u_sync.s0
+connect -nounset -set m_hs1 \dut.u_host.u_sync.s1
+connect -nounset -set m_imem_we \dut.u_host.imem_we
+connect -nounset -set m_txf_push \dut.u_host.txf_push
+connect -nounset -set m_rxf_pop \dut.u_host.rxf_pop
+connect -nounset -set m_rxf_unf \dut.u_host.rxf_unf
+connect -nounset -set m_rst_r \dut.u_rst.r
+prep -top top_fv
+
+[files]
+../../src/vn_util.v
+../../src/vn_cells.v
+../../src/vn_host.v
+../../src/vn_lane.v
+../../src/vn_tdc.v
+../../src/vn_fdly_ro.v
+../../src/project.v
+../cells/cells_wire.v
+top_fv.v
