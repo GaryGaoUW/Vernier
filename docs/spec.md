@@ -460,6 +460,9 @@ Implementations: `CocotbTransport` (bit-bangs ui_in[7:5], samples uo_out[7]),
 - v1.2: RXF_READ pops at the first SCK rising edge of a word (was: at load, which
   lost a word at the end of every read). RESTART suppresses execution in its cycle.
   READ_IMEM start address is also taken mod IMEM_DEPTH.
+- v1.6 RTL fix (no spec change), found by the formal `lane` job: a PC write now clears
+  the EVT set-wait hidden bit (§12), and every executed illegal instruction sets
+  FLAGS.HALT (§5.8); the RTL had deviated in both.
 - v1.6: lane instruction prefetch register (timing: the IMEM read mux and the
   execute logic are now in different cycles). No architectural change except §12
   IMEM write visibility.
