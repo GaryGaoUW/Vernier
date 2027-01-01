@@ -1,0 +1,47 @@
+name: formal
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "formal/**"
+      - "scripts/formal.sh"
+      - "programs/uart_tx.vasm"
+      - "programs/spi_master.vasm"
+      - "tools/vasm.py"
+
+jobs:
+  formal:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+
+      - name: Setup python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      # Same tools as locally: YoWASP Yosys (includes SymbiYosys and
+      # yosys-smtbmc) and the z3 binary from z3-solver.
+      - name: Install formal tools
+        shell: bash
+        run: pip install yowasp-yosys z3-solver
+
+      - name: Run formal jobs
+        shell: bash
+        run: bash scripts/formal.sh -j 4
+
+      - name: Upload logs and counterexamples
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: formal-results
+          path: |
+            .cache/formal/*.log
+            .cache/formal/*/status
+            .cache/formal/*/logfile.txt
+            .cache/formal/*/engine_*/trace*.vcd
