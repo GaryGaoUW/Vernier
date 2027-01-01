@@ -1,0 +1,39 @@
+; WS2812B LED chain driver (one-wire NRZ, 24-bit GRB per LED, MSB first).
+; DOUT = P4 (uo_out[4]), push-pull, idles low.
+;
+; Algorithm: every data bit is T1 + T2 + T3 lane ticks. The line goes high
+; for T1 ticks; a 1 stays high for T2 more ticks, a 0 goes low; then T3 low
+; ticks (the OUT of the next bit runs during them):
+;   T0H = T1, T1H = T1 + T2, T0L = T2 + T3, T1L = T3.
+; Default (Worldsemi WS2812B datasheet, T0H 0.4 / T1H 0.8 / T0L 0.85 /
+; T1L 0.45 us, each +-150 ns; RES > 50 us), tick = 40 ns (clkdiv 2):
+;   T1 = 10, T2 = 10, T3 = 11 -> T0H 400 ns, T1H 800 ns, T0L 840 ns,
+;   T1L 440 ns, 1.24 us per bit (806 kbit/s), 29.8 us per LED.
+; WS2812B-V5 (T0H 220-380, T0L/T1H/T1L 580-1000 ns, RES >= 280 us):
+;   -D T1=8 -D T2=8 -D T3=16 -> 320 / 640 / 960 / 640 ns, 1.28 us per bit.
+;
+; Host words (TX FIFO): 12 bits per word in [15:4] (autopull at 12), so one
+; LED = 2 words: (G << 4 | R >> 4) << 4, then ((R & 15) << 8 | B) << 4.
+; Frame end / latch: stop writing; the lane stalls on the OUT (side-set 0
+; still applies) with DOUT low. The host waits >= RES before the next frame.
+; Underrun inside a frame stretches a low phase; the TX FIFO (4 words =
+; 2 LEDs = 60 us) must be refilled every ~15 us while a frame is sent.
+; Resources: 4 instructions, 1 lane, 1 pin, TX FIFO only, no events.
+.define LANE 2
+.define DOUT 4
+.define CLKDIV 2
+.define T1 10
+.define T2 10
+.define T3 11
+
+.program ws2812
+.side_set 1
+.wrap_target
+bitloop:
+    out x, 1            side 0 [T3 - 1]  ; low phase, next bit (autopull)
+    jmp !x, do_zero     side 1 [T1 - 1]  ; rising edge
+    jmp bitloop         side 1 [T2 - 1]  ; 1: stays high
+do_zero:
+    nop                 side 0 [T2 - 1]  ; 0: low
+.wrap
+.lane LANE clkdiv=CLKDIV side_base=DOUT autopull=1 pull_thr=12 owns=DOUT
