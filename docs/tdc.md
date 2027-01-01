@@ -121,9 +121,9 @@ What the numbers mean for users:
   is non-inverting, so a rising input edge sees the rise delay of every cell and a
   falling edge the fall delay. Calibrate each polarity separately if you need the
   best accuracy; the fine word carries `pol`.
-- **Most taps are within −25 %..+30 % of the mean. A few taps with long wires
-  between neighbouring cells are up to twice the mean, so the maximum DNL is
-  about 1 LSB.** Code-density calibration measures this; the nominal-τ formula
+- **90 % of the taps are within −13 %..+33 % of the mean width.** 6–11 taps per
+  line, those with long wires between neighbouring cells, are more than 50 % wider,
+  up to twice the mean, so the maximum DNL is about 1 LSB. Code-density calibration measures this; the nominal-τ formula
   does not.
 - **The ring oscillator is not locked to `clk`**, so its edges walk across the
   clock period, which is what the code-density method needs. At the fast corner
