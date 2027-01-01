@@ -182,10 +182,14 @@ module vn_lane #(
   // ---------------------------------------------------------------------------
   // Execute (combinational)
   // ---------------------------------------------------------------------------
-  // A RESTART pulse overrides any execution in the same cycle.
-  wire exec_forced = forced_pend && !restart;
-  wire exec_norm = !forced_pend && !restart && div_tick && !halted && (delay == 5'd0);
-  wire dec_delay = !forced_pend && !restart && div_tick && !halted && (delay != 5'd0);
+  // A RESTART pulse overrides any execution in the same cycle. RESTART comes
+  // from the host register-write decode, so it is applied only at the end of
+  // the execute cone (side effects, pin writes, next PC, state update) instead
+  // of gating `exec`: same behaviour, but the host decode no longer has to
+  // travel through the whole execute logic in one cycle.
+  wire exec_forced = forced_pend;
+  wire exec_norm = !forced_pend && div_tick && !halted && (delay == 5'd0);
+  wire dec_delay = !forced_pend && div_tick && !halted && (delay != 5'd0);
   wire exec = exec_forced || exec_norm;
   wire [19:0] w = exec_forced ? forced_word : ir;
 
@@ -525,7 +529,7 @@ module vn_lane #(
     end
 
     // Side effects that must not happen on a stall / illegal / no-exec.
-    if (!exec || !legal || stall) begin
+    if (!exec || !legal || stall || restart) begin
       lane_tx_pop  = 1'b0;
       lane_rx_push = 1'b0;
       tdc_pop      = 2'b00;
@@ -534,7 +538,8 @@ module vn_lane #(
     end
     // The first phase of EVT-set-wait sets the flag although it stalls,
     // but only for normal (non-forced) execution.
-    if (!exec || !legal || (stall && !(exec_norm && op == 4'd6 && w[9] && !w[10] && !ewait)))
+    if (!exec || !legal || restart ||
+        (stall && !(exec_norm && op == 4'd6 && w[9] && !w[10] && !ewait)))
       evt_set = 8'h00;
     commit_pc = exec && legal && !stall;
   end
@@ -542,12 +547,12 @@ module vn_lane #(
   // ---------------------------------------------------------------------------
   // Sequential
   // ---------------------------------------------------------------------------
-  wire commit = exec && legal && !stall;
+  wire commit = exec && legal && !stall && !restart;
   assign pc_d = restart ? start_pc :
                 (exec && legal && commit && wr_pc) ? new_pc :
                 (exec && legal && commit && exec_norm) ? ((pc == wrap_top) ? wrap_bottom : pc + 1'b1) :
                 pc;
-  wire side_apply = exec && legal && side_valid && !(exec_forced && stall);
+  wire side_apply = exec && legal && side_valid && !(exec_forced && stall) && !restart;
   wire [15:0] po_instr = commit ? ((pin_out & ~po_mask) | po_val) : pin_out;
   wire [15:0] pd_instr = commit ? ((pin_dir & ~pd_mask) | pd_val) : pin_dir;
   wire side_to_out = side_apply && !side_pindir;
