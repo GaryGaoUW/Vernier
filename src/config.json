@@ -20,8 +20,9 @@
   "CLOCK_PERIOD": 20,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "//": "Vernier: run 6 signoff had fast-corner hold -0.076 ns (clock skew, 12 endpoints).",
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.2,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.2,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
@@ -45,6 +46,14 @@
   "DESIGN_REPAIR_MAX_WIRE_LENGTH": 500,
   "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 500,
   "PL_TIMING_DRIVEN": true,
+
+  "//": "Vernier: run 6 met setup on the post-GRT estimate (slow +3.7 ns) but failed signoff",
+  "//": "(slow -4.9 ns): weak gates on long nets (4.7 ns slew, 0.19 pF estimated vs 0.27 pF",
+  "//": "extracted). Cap slew well below the 2.5 ns library limit so repair_design buffers",
+  "//": "those nets, and make the resizer keep a setup margin against the estimate error.",
+  "MAX_TRANSITION_CONSTRAINT": 1.0,
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 2.0,
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 2.0,
 
   "//": "Vernier: custom SDC (base.sdc + false paths through the delay lines)",
   "PNR_SDC_FILE": "dir::vernier.sdc",
