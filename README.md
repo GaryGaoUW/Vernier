@@ -1,42 +1,78 @@
-![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
+![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg)
 
-# Tiny Tapeout Verilog Project Template
+# Vernier
 
-- [Read the documentation for project](docs/info.md)
+A reprogrammable protocol emulator ASIC with sub-cycle timestamps, for the Jane
+Street × Tiny Tapeout protocol emulator competition (IHP CMOS5L, 8×4 tiles,
+50 MHz).
 
-## What is Tiny Tapeout?
+No protocol is built into the silicon. Four PIO-style lanes run programs of
+20-bit instructions that a host loads over SPI. UART, SPI (modes 0–3,
+controller and target), I2C, 1-Wire and WS2812 are short programs, and new
+ones can be written after fabrication. Two on-chip TDC channels timestamp input
+edges with ~50–120 ps resolution, so lanes can measure pulse widths and phase
+well below the 20 ns clock period. The host calibrates the TDC on the chip with
+a clk/2 source and a ring oscillator.
 
-Tiny Tapeout is an educational project that aims to make it easier and cheaper than ever to get your digital and analog designs manufactured on a real chip.
+## Status
 
-To learn more and get started, visit https://tinytapeout.com.
+- **GDS:** passes the Tiny Tapeout flow: harden, gate-level test and precheck.
+  Signoff setup slack is +1.1 ns at the slow corner, +8.0 ns typical. 57 % of the
+  8×4 area is used after place and route.
+- **Simulation:** 106 cocotb tests pass on the RTL, among them a random
+  RTL-vs-ISS lockstep at 100 % of 382 reachable instruction-coverage bins and a
+  host-port fuzz test. Gate-level tests pass with 0, 1 and random flop
+  initialisation.
+- **Formal:** SymbiYosys properties on the RTL, including a firmware × RTL proof
+  for the UART transmitter (`formal/`).
+- **Silicon:** none yet. The demo-board bridge is tested against the RTL only.
 
-## Set up your Verilog project
+## Documentation
 
-1. Add your Verilog files to the `src` folder.
-2. Edit the [info.yaml](info.yaml) and update information about your project, paying special attention to the `source_files` and `top_module` properties. If you are upgrading an existing Tiny Tapeout project, check out our [online info.yaml migration tool](https://tinytapeout.github.io/tt-yaml-upgrade-tool/).
-3. Edit [docs/info.md](docs/info.md) and add a description of your project.
-4. Adapt the testbench to your design. See [test/README.md](test/README.md) for more information.
+| Document | Contents |
+|----------|----------|
+| [docs/writeup.md](docs/writeup.md) | Start here: summary for judges |
+| [docs/architecture.md](docs/architecture.md) | Blocks, area, timing closure, design decisions |
+| [docs/isa.md](docs/isa.md) | Programmer's guide, assembler, tutorial |
+| [docs/programs.md](docs/programs.md) | Every example program: size, rates, limits, tests |
+| [docs/tdc.md](docs/tdc.md) | TDC circuit, calibration, post-layout tap delays, accuracy |
+| [docs/verification.md](docs/verification.md) | Verification strategy and results |
+| [docs/ai_usage.md](docs/ai_usage.md) | How AI tools were used |
+| [docs/spec.md](docs/spec.md) | Normative specification (registers, ISA, timing) |
+| [docs/status.md](docs/status.md) | Project status and debug list |
+| [docs/info.md](docs/info.md) | Tiny Tapeout datasheet page |
 
-The GitHub action will automatically build the ASIC files using [LibreLane](https://www.zerotoasiccourse.com/terminology/librelane/).
+## Repository
 
-## Enable GitHub actions to build the results page
+```
+src/        RTL (Verilog), SDC, LibreLane config
+programs/   example programs (.vasm)
+tools/      vasm.py assembler, vernier host library, calib, demo-board bridge, CLI
+test/       cocotb tests, ISS, bus models, coverage
+formal/     SymbiYosys properties
+scripts/    local synthesis, STA, gate-level and X-init runs, coverage, formal
+```
 
-- [Enabling GitHub Pages](https://tinytapeout.com/faq/#my-github-action-is-failing-on-the-pages-part)
+## Quick start
 
-## Resources
+```sh
+python -m venv .venv && .venv/bin/pip install -r test/requirements.txt
+source scripts/env.sh                  # project-local caches, venv
 
-- [FAQ](https://tinytapeout.com/faq/)
-- [Digital design lessons](https://tinytapeout.com/digital_design/)
-- [Learn how semiconductors work](https://tinytapeout.com/siliwiz/)
-- [Join the community](https://tinytapeout.com/discord)
-- [Build your design locally](https://www.tinytapeout.com/guides/local-hardening/)
+python tools/vasm.py programs/uart_tx.vasm -o /tmp/uart_tx.json    # assemble
+cd test && make COCOTB_TEST_MODULES=test_proto_uart                 # simulate one module
+cd test && make                                                    # full regression (~30 min)
+bash scripts/formal.sh                                             # formal properties
+```
 
-## What next?
+On the demo board: copy `tools/vernier/board/vernier_host.py` to the RP2350,
+run `import vernier_host; vernier_host.main()`, then from the PC:
 
-- [Submit your design to the next shuttle](https://app.tinytapeout.com/).
-- Edit [this README](README.md) and explain your design, how it works, and how to test it.
-- Share your project on your social network of choice:
-  - LinkedIn [#tinytapeout](https://www.linkedin.com/search/results/content/?keywords=%23tinytapeout) [@TinyTapeout](https://www.linkedin.com/company/100708654/)
-  - Mastodon [#tinytapeout](https://chaos.social/tags/tinytapeout) [@matthewvenn](https://chaos.social/@matthewvenn)
-  - X (formerly Twitter) [#tinytapeout](https://twitter.com/hashtag/tinytapeout) [@tinytapeout](https://twitter.com/tinytapeout)
-  - Bluesky [@tinytapeout.com](https://bsky.app/profile/tinytapeout.com)
+```sh
+python tools/vernier_cli.py --port /dev/ttyACM0 load programs/uart_tx.vasm -D BAUD=115200
+python tools/vernier_cli.py --port /dev/ttyACM0 txf 0 0x48 0x69
+```
+
+## License
+
+Apache-2.0. Based on the Tiny Tapeout IHP Verilog template.
