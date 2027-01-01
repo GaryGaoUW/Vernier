@@ -644,10 +644,13 @@ module vn_lane #(
         ewait   <= 1'b0;
       end else if (exec && !legal) begin
         halted   <= 1'b1;
-        halt_evt <= !halted;
+        halt_evt <= 1'b1;  // spec 5.8: every illegal instruction sets FLAGS.HALT
       end else if (exec) begin
         if (exec_norm) stalled <= stall;
-        if (exec_norm) ewait <= n_ewait;
+        // spec 12: the EVT set-wait hidden bit is cleared by completion, RESTART
+        // or a PC write (normal or forced instruction)
+        if (commit && wr_pc) ewait <= 1'b0;
+        else if (exec_norm) ewait <= n_ewait;
         if (commit) begin
           x       <= n_x;
           y       <= n_y;
