@@ -1,0 +1,32 @@
+# vn_fifo (lane TX/RX FIFO, 4 x 16): occupancy, flags, overflow/underflow, order.
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 16
+multiclock off
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal vn_util.v
+read -formal fifo_fv.v
+hierarchy -top fifo_fv
+proc -norom
+flatten
+connect -nounset -set m_wp \dut.wp
+connect -nounset -set m_rp \dut.rp
+connect -nounset -set m_mem0 \dut.mem[0]
+connect -nounset -set m_mem1 \dut.mem[1]
+connect -nounset -set m_mem2 \dut.mem[2]
+connect -nounset -set m_mem3 \dut.mem[3]
+prep -top fifo_fv
+
+[files]
+../../src/vn_util.v
+fifo_fv.v
