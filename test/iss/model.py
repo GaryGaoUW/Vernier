@@ -695,6 +695,7 @@ class Vernier:
             ln.delay = delay
             if o.pc is not None:
                 ln.pc = o.pc
+                ln.evt_wait_pending = False  # spec 12: a PC write clears the set-wait bit
             elif ln.pc == ln.wrap_top:
                 ln.pc = ln.wrap_bottom
             else:

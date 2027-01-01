@@ -477,6 +477,20 @@ def test_evt_set_wait():
     assert L(v).pc == 1 and v.evt == 0  # set happened only once
 
 
+def test_evt_set_wait_bit_cleared_by_pc_write():
+    """Spec 12: the hidden set-wait bit is cleared by a PC write. A forced JMP
+    moves a lane stuck in `evt set 2 wait`; the next `evt set 3 wait` must set
+    EVT3 again (formal lane job, RTL fixed to match)."""
+    from iss import assemble
+    v = boot(["evt set 2 wait", "set x, 0", "evt set 3 wait", "set x, 0"])
+    v.step()
+    assert v.evt == 0x04 and L(v).stalled
+    v.force_instr(0, assemble(["jmp 2"], 0, False)[0])
+    run(v, 4)
+    assert v.evt & 0x08, "second set-wait must set its flag"
+    assert L(v).pc == 2 and L(v).stalled
+
+
 def test_evt_same_cycle_set_wins_then_host():
     v2 = boot(["evt clr 1"], extra_lanes={1: (["evt set 1"], LaneCfg(start=8), 8, ())},
               regs={R_EVT: 0x02})
