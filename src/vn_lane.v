@@ -130,7 +130,6 @@ module vn_lane #(
   reg [24:0] div_acc;
   reg halted, stalled, ewait;
   reg forced_pend;
-  reg [19:0] forced_word;
 
   // Prefetch: `ir` always holds IMEM[pc]. It is loaded every cycle from the
   // address the PC takes at the next edge (pc_d), so the IMEM read mux and the
@@ -200,7 +199,9 @@ module vn_lane #(
   wire exec_norm = !forced_pend && div_tick && !halted && (delay == 5'd0);
   wire dec_delay = !forced_pend && div_tick && !halted && (delay != 5'd0);
   wire exec = exec_forced || exec_norm;
-  wire [19:0] w = exec_forced ? forced_word : ir;
+  // A forced instruction is loaded straight into `ir` (see below), so the
+  // execute logic always decodes `ir` and no select mux sits at its head.
+  wire [19:0] w = ir;
 
   wire [3:0] op = w[19:16];
   wire [4:0] sdf = w[15:11];
@@ -595,10 +596,8 @@ module vn_lane #(
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       forced_pend <= 1'b0;
-      forced_word <= 20'd0;
     end else begin
       forced_pend <= cfg_we && (cfg_waddr == 4'h9);
-      if (cfg_we && cfg_waddr == 4'h9) forced_word <= {instr_hi, cfg_wdata};
     end
   end
 
@@ -613,8 +612,8 @@ module vn_lane #(
       isr_cnt  <= 5'd0;
       osr_cnt  <= 5'd16;
       delay    <= 5'd0;
-      div_cmp  <= 1'b1;  // acc 0 + 256 >= DIV 1.0
       div_acc  <= 25'd0;
+      div_cmp  <= 1'b1;  // acc 0 + 256 >= DIV 1.0
       halted   <= 1'b0;
       stalled  <= 1'b0;
       ewait    <= 1'b0;
@@ -624,7 +623,7 @@ module vn_lane #(
     end else begin
       halt_evt <= 1'b0;
       pc       <= pc_d;
-      ir       <= imem_data;
+      ir       <= (cfg_we && cfg_waddr == 4'h9) ? {instr_hi, cfg_wdata} : imem_data;
 
       // divider
       div_acc <= acc_d;
