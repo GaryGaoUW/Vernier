@@ -1,0 +1,33 @@
+; SPI controller, CPHA=1: mode 1 (CPOL=0) or mode 3 (CPOL=1), 8-bit frames,
+; MSB first. Same interface, pins and timing as spi_master.vasm (mode 0), but
+; the data changes on the leading SCK edge and is sampled on the trailing edge.
+; One SCK period = 4 lane ticks (2 at the active level, 2 at the idle level).
+; Host pushes (byte << 8); each frame pushes the received byte in bits [7:0].
+; CS is asserted per byte.
+; MISO is sampled through the 2-flop input synchroniser by the `in` on the
+; trailing edge, 2 ticks after the target changed it on the leading edge, so
+; CLKDIV >= 2 (same limit as spi_master.vasm).
+; 8 instructions.
+.define CLKDIV 4
+.define CPOL 0                  ; 0: mode 1, 1: mode 3
+.define LANE 2
+.define SCK 1
+.define MOSI 2
+.define CS 3
+.define MISO 9                  ; uio_in[1]
+
+.program spi_master_cpha1
+.side_set 1
+.wrap_target
+    set pins, 1         side CPOL       ; CS idle high, SCK idle (first instruction after restart)
+    pull block          side CPOL
+    set pins, 0         side CPOL       ; CS low
+    set x, 7            side CPOL
+bitloop:
+    out pins, 1         side 1-CPOL [1] ; leading edge, MOSI changes with it
+    in pins, 1          side CPOL       ; trailing edge, sample MISO
+    jmp x--, bitloop    side CPOL
+    push block          side CPOL
+.wrap                                   ; -> set pins, 1: CS high
+.init set pins, 1 side CPOL             ; CS high, SCK idle from load time
+.lane LANE clkdiv=CLKDIV out_base=MOSI out_count=1 set_base=CS set_count=1 side_base=SCK in_base=MISO owns=SCK,MOSI,CS
