@@ -8,6 +8,9 @@ The reference side is independent of the model under test:
   UART  Verilog uart_tx_stub / uart_rx_stub (harness/uart_stubs.v)
   SPI   bit-bang controller written below, from the CPOL/CPHA definition
   I2C   bit-bang controller written below, from UM10204 waveforms
+  1-Wire bit-bang master below, Maxim AN126 standard-speed delays A..J
+  WS2812 bit-bang waveform below with explicit T0H/T1H/T0L/T1L times
+  SPI controller (spi_ctrl): bit-bang mode-0 target below
 Each protocol also has negative tests that must make the model report errors.
 """
 
@@ -598,3 +601,346 @@ async def test_i2c_contention_flag(dut):
     t.stop()
     assert bus.contention_seen() & (1 << SDA), f"{bus.contention_seen():08b}"
     assert not bus.contention_seen() & (1 << SCL)
+
+
+# ================================================================ 1-Wire ===
+# Reference: a bit-bang 1-Wire master with the standard-speed delays A..J
+# recommended in Maxim application note 126 ("1-Wire Communication Through
+# Software"), open drain on bb_uio_oe (bb_uio_out stays 0).
+from models.onewire import OneWireSlave, crc8_maxim, make_rom  # noqa: E402
+
+OW = 4   # uio[4]
+
+
+class BitBangOneWire:
+    def __init__(self, dut, A=6, B=64, C=60, D=10, E=9, F=55, H=480, I=70, J=410):
+        self.dut, self.bus = dut, UioBus.get(dut)
+        self.A, self.B, self.C, self.D, self.E, self.F = A, B, C, D, E, F
+        self.H, self.I, self.J = H, I, J
+
+    def _low(self, v):
+        self.dut.bb_uio_oe.value = (1 << OW) if v else 0
+
+    async def _us(self, t):
+        await Timer(round(t * 1000), unit="ns")
+
+    def _dq(self):
+        return 1 if self.bus.read(OW) == "1" else 0
+
+    async def reset(self):
+        self._low(1)
+        await self._us(self.H)
+        self._low(0)
+        await self._us(self.I)
+        p = self._dq()
+        await self._us(self.J)
+        return p                      # 0 = presence
+
+    async def write_bit(self, b):
+        self._low(1)
+        await self._us(self.A if b else self.C)
+        self._low(0)
+        await self._us(self.B if b else self.D)
+
+    async def read_bit(self):
+        self._low(1)
+        await self._us(self.A)
+        self._low(0)
+        await self._us(self.E)
+        v = self._dq()
+        await self._us(self.F)
+        return v
+
+    async def write_byte(self, v):
+        for i in range(8):
+            await self.write_bit((v >> i) & 1)
+
+    async def read_byte(self):
+        v = 0
+        for i in range(8):
+            v |= await self.read_bit() << i
+        return v
+
+
+@cocotb.test()
+async def test_onewire_slave_rom_scratchpad_search(dut):
+    """AN126 master: presence, READ ROM (CRC), SKIP ROM + WRITE/READ
+    SCRATCHPAD (CRC), MATCH ROM, SEARCH ROM of the single device."""
+    await setup(dut)
+    rom = make_rom(0x0102_0304_0506)
+    s = OneWireSlave(dut, OW, rom=rom).start()
+    m = BitBangOneWire(dut)
+    assert await m.reset() == 0
+    await m.write_byte(0x33)
+    got = bytes([await m.read_byte() for _ in range(8)])
+    assert got == rom and crc8_maxim(got[:7]) == got[7], got.hex()
+    assert await m.reset() == 0
+    for b in (0xCC, 0x4E, 0x12, 0x34, 0x1F):
+        await m.write_byte(b)
+    assert await m.reset() == 0
+    await m.write_byte(0xCC)
+    await m.write_byte(0xBE)
+    sp = bytes([await m.read_byte() for _ in range(9)])
+    assert sp[2:5] == bytes([0x12, 0x34, 0x1F]) and crc8_maxim(sp[:8]) == sp[8], sp.hex()
+    assert await m.reset() == 0
+    await m.write_byte(0x55)
+    for b in rom:
+        await m.write_byte(b)
+    await m.write_byte(0xBE)
+    assert await m.read_byte() == sp[0]
+    assert await m.reset() == 0
+    await m.write_byte(0xF0)
+    found = 0
+    for i in range(64):
+        b, nb = await m.read_bit(), await m.read_bit()
+        assert b != nb, f"search bit {i}: {b}{nb} (single device: complementary)"
+        await m.write_bit(b)
+        found |= b << i
+    assert found.to_bytes(8, "little") == rom
+    s.stop()
+    assert s.selected == ["read_rom", "skip_rom", "skip_rom", "match_rom", "search_rom"], s.selected
+    assert not s.errors, s.errors
+
+
+@cocotb.test()
+async def test_onewire_slave_presence_windows(dut):
+    """No device -> no presence; a worst-case device (tPDHIGH 60 + tPDLOW 60)
+    is missed by a master sampling at 130 us but seen at 70 us (AN126 I)."""
+    await setup(dut)
+    s = OneWireSlave(dut, OW, present=False).start()
+    assert await BitBangOneWire(dut).reset() == 1
+    s.stop()
+    s = OneWireSlave(dut, OW, t_pdhigh_us=60, t_pdlow_us=60).start()
+    assert await BitBangOneWire(dut).reset() == 0
+    assert await BitBangOneWire(dut, I=130, J=350).reset() == 1
+    s.stop()
+    assert not s.errors, s.errors
+
+
+@cocotb.test()
+async def test_onewire_slave_detects_errors(dut):
+    """Negative tests: each timing violation is reported."""
+    await setup(dut)
+
+    async def case(master_fn, expect, **kw):
+        s = OneWireSlave(dut, OW, **kw).start()
+        await master_fn()
+        await Timer(100, unit="us")
+        s.stop()
+        assert any(expect in e for e in s.errors), (expect, s.errors)
+        return s
+
+    m = BitBangOneWire(dut)
+
+    async def ambiguous():          # write-1 with a 25 us low
+        await m.reset()
+        m.A = 25
+        await m.write_byte(0xFF)
+        m.A = 6
+    await case(ambiguous, "bit undefined")
+
+    async def long_zero():          # write-0 with 130 us low
+        await m.reset()
+        m.C = 130
+        await m.write_bit(0)
+        m.C = 60
+    await case(long_zero, "> tLOW0 max")
+
+    async def short_recovery():     # write-0 slots with 0.5 us recovery
+        await m.reset()
+        m.D = 0.5
+        await m.write_byte(0x00)
+        m.D = 10
+    await case(short_recovery, "tREC")
+
+    async def early_slot():         # first slot 100 us after the reset release
+        m.J = 30
+        await m.reset()
+        m.J = 410
+        await m.write_byte(0x33)
+    await case(early_slot, "tRSTH")
+
+    async def late_sample():        # READ ROM sampled at 20 us: a 0 is read as 1
+        await m.reset()
+        await m.write_byte(0x33)
+        m.E = 14
+        v = await m.read_byte()
+        m.E = 9
+        assert v == 0xFF, hex(v)    # family code 0x28 read as 0xFF: tRDV enforced
+        m._low(1)                   # then a read slot held 30 us by the master
+        await m._us(30)
+        m._low(0)
+        await m._us(40)
+    await case(late_sample, "still low when the device releases")
+
+
+# ================================================================ WS2812 ===
+# Reference: bit-bang WS2812 waveform on uo_out[5] with explicit ns timing.
+from models.ws2812 import Ws2812Chain, Ws2812Timing  # noqa: E402
+
+WS = 5
+
+
+async def ws_bits(dut, bits, th=(400, 800), tl=(850, 450)):
+    for b in bits:
+        dut.bb_uo.value = 1 << WS
+        await Timer(th[b], unit="ns")
+        dut.bb_uo.value = 0
+        await Timer(tl[b], unit="ns")
+
+
+def grb_bits(px):
+    return [((v >> (23 - k)) & 1) for g, r, b in px for v in [(g << 16) | (r << 8) | b]
+            for k in range(24)]
+
+
+@cocotb.test()
+async def test_ws2812_chain_decodes_and_latches(dut):
+    """Nominal WS2812B timing: 3 LEDs decoded, latched only after RES."""
+    await setup(dut)
+    c = Ws2812Chain(SignalBit(dut.uo_out, WS), n_leds=4).start()
+    px = [(0x12, 0x34, 0x56), (0xFF, 0x00, 0x81), (0x00, 0x7E, 0xC3)]
+    await ws_bits(dut, grb_bits(px))
+    await Timer(40, unit="us")
+    assert c.frames == [], "latched before RES"
+    await Timer(20, unit="us")
+    assert c.frames == [px] and c.leds[:3] == px and c.leds[3] is None
+    await ws_bits(dut, grb_bits(px[:1]))
+    await Timer(60, unit="us")
+    c.stop()
+    assert c.frames[1] == px[:1] and c.leds[1] == px[1]
+    assert not c.errors, c.errors
+
+
+@cocotb.test()
+async def test_ws2812_chain_detects_errors(dut):
+    """Negative tests: T0H too long, T1L too long, 20 us gap, partial LED;
+    V5 timing: 100 us low is not a latch (RES 280 us)."""
+    await setup(dut)
+    px = [(0xA5, 0x5A, 0x3C)]
+    for kw, expect in ((dict(th=(600, 800)), "high time"),
+                       (dict(tl=(850, 700)), "T1L"),):
+        c = Ws2812Chain(SignalBit(dut.uo_out, WS)).start()
+        await ws_bits(dut, grb_bits(px), **kw)
+        await Timer(60, unit="us")
+        c.stop()
+        assert any(expect in e for e in c.errors), (expect, c.errors)
+    c = Ws2812Chain(SignalBit(dut.uo_out, WS)).start()
+    bits = grb_bits(px)
+    await ws_bits(dut, bits[:12])
+    await Timer(20, unit="us")
+    await ws_bits(dut, bits[12:20])
+    await Timer(60, unit="us")
+    c.stop()
+    assert any("RES" in e for e in c.errors), c.errors
+    assert any("got 20 of 24 bits" in e for e in c.errors), c.errors
+    c = Ws2812Chain(SignalBit(dut.uo_out, WS), timing=Ws2812Timing.ws2812b_v5()).start()
+    v5 = dict(th=(300, 700), tl=(700, 700))
+    await ws_bits(dut, bits, **v5)
+    await Timer(100, unit="us")
+    assert c.frames == []
+    await Timer(200, unit="us")
+    c.stop()
+    assert c.frames == [px] and not c.errors, (c.frames, c.errors)
+
+
+# ============================================================ SPI ctrl ===
+# Reference: a bit-bang mode-0 SPI target on the DUT side of the uio bus
+# (MISO on bb_uio_out/oe), written from the CPHA=0 definition: MISO bit 7
+# when CS_N falls, next bit after each falling SCK edge.
+from models.spi_ctrl import SpiController  # noqa: E402
+
+SC_SCK, SC_MOSI, SC_CS, SC_MISO = 0, 1, 2, 3
+
+
+class BitBangSpiTarget:
+    def __init__(self, dut, tx, delay_ns=20, early_ns=None):
+        self.dut, self.bus, self.tx = dut, UioBus.get(dut), list(tx)
+        self.delay, self.early = delay_ns, early_ns
+        self.rx_bits = []
+        self._t = cocotb.start_soon(self._run())
+
+    def _miso(self, v):
+        self.dut.bb_uio_out.value = v << SC_MISO
+        self.dut.bb_uio_oe.value = 1 << SC_MISO
+
+    def _bits(self):
+        return [(b >> (7 - k)) & 1 for b in self.tx for k in range(8)]
+
+    async def _run(self):
+        bits = self._bits()
+        while True:
+            while self.bus.read(SC_CS) != "0":
+                await self.dut.uio_bus.value_change
+            i = 0
+            self._miso(bits[0] if bits else 0)
+            prev_sck = self.bus.read(SC_SCK)
+            while self.bus.read(SC_CS) == "0":
+                await self.dut.uio_bus.value_change
+                sck = self.bus.read(SC_SCK)
+                if sck == prev_sck:
+                    continue
+                prev_sck = sck
+                if sck == "1":
+                    self.rx_bits.append(1 if self.bus.read(SC_MOSI) == "1" else 0)
+                    if self.early is not None:   # illegal: next bit shortly before the next rise
+                        nxt = bits[i + 1] if i + 1 < len(bits) else 0
+                        cocotb.start_soon(self._late_set(nxt))
+                else:
+                    i += 1
+                    if self.early is None and i < len(bits):
+                        cocotb.start_soon(self._set_after(bits[i], self.delay))
+            self.dut.bb_uio_oe.value = 0
+
+    async def _set_after(self, v, ns):
+        await Timer(ns, unit="ns")
+        self._miso(v)
+
+    async def _late_set(self, v):
+        # half period of the controller below is 200 ns: change `early` ns
+        # before the next rising edge
+        await Timer(400 - self.early, unit="ns")
+        self._miso(v)
+
+    def stop(self):
+        self._t.cancel()
+        self.dut.bb_uio_oe.value = 0
+
+
+@cocotb.test()
+async def test_spi_ctrl_vs_bitbang_target(dut):
+    """Full duplex 3 bytes, then a frame aborted after 11 bits."""
+    await setup(dut)
+    c = SpiController(dut, SC_SCK, SC_MOSI, SC_CS, SC_MISO, half_ns=200).start()
+    t = BitBangSpiTarget(dut, [0xC3, 0x5A, 0x01])
+    got = await c.transfer([0x81, 0x7E, 0xF0])
+    assert got == [0xC3, 0x5A, 0x01], got
+    rx = [int("".join(map(str, t.rx_bits[8 * i:8 * i + 8])), 2) for i in range(3)]
+    assert rx == [0x81, 0x7E, 0xF0], rx
+    t.stop()
+    t = BitBangSpiTarget(dut, [0xAA, 0xFF])
+    got = await c.transfer([0x00, 0x00], bits=11)
+    assert got == [0xAA, 0b111] and c.frames[-1].bits == 11, got
+    t.stop()
+    c.stop()
+    assert not c.errors, c.errors
+    assert min(c.miso_delays_ps) >= 20_000
+
+
+@cocotb.test()
+async def test_spi_ctrl_detects_miso_timing(dut):
+    """MISO changing 5 ns before the sampling edge violates t_su = 10 ns;
+    changing 2 ns after it violates t_h = 5 ns (negative tests)."""
+    await setup(dut)
+    c = SpiController(dut, SC_SCK, SC_MOSI, SC_CS, SC_MISO, half_ns=200, t_su_ns=10).start()
+    t = BitBangSpiTarget(dut, [0x55], early_ns=5)
+    await c.transfer([0x00])
+    t.stop()
+    c.stop()
+    assert any("before the sampling edge" in e for e in c.errors), c.errors
+    c = SpiController(dut, SC_SCK, SC_MOSI, SC_CS, SC_MISO, half_ns=200, t_h_ns=5).start()
+    t = BitBangSpiTarget(dut, [0x55], delay_ns=202)   # 2 ns after the next rising edge
+    await c.transfer([0x00])
+    t.stop()
+    c.stop()
+    assert any("after the sampling edge" in e for e in c.errors), c.errors
