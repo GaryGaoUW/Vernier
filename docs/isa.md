@@ -573,7 +573,7 @@ python tools/vernier_cli.py --port /dev/ttyACM0 rxf 1 4
   default 50 MHz, which must match the `clock` setting) or an image `.json`.
   For several programs in one image, assemble them with `vasm.py` to JSON
   first.
-- The CLI's `-D` values are plain numbers (int or float), not expressions.
+- The CLI's `-D` values are evaluated like `vasm.py -D` (numbers or expressions).
 - `vernier_host.py` has been tested against the RTL in
   `test/test_host_board.py` and with a pipe in `tools/tests/test_board.py`,
   but not on a board: its SDK calls follow the TT MicroPython SDK v3 README.
@@ -814,7 +814,7 @@ All numbers are in `clk` cycles (20 ns at 50 MHz). Sources: §1, §2, §4,
 |------|--------------------------|
 | **Input latency.** Lane inputs pass a 2-flop synchroniser: a pin change before edge *k* is used by an instruction executing at edge *k + 2*. | A `wait`, `jmp pin` or `in pins` sees a change 2 clk late, plus up to one tick until the lane next executes. `uart_rx` accounts for this in its start-bit delay; `spi_master` needs `clkdiv ≥ 2` because MISO is sampled through the synchroniser. |
 | **Outputs.** Pins are combinational from the owner's `pin_out` / `pin_dir`. | An output changes right after the clock edge at which the instruction (or its side-set) executes; there is no extra output register. |
-| **TDC inputs are not synchronised.** Event latency from stage-1 capture to `valid` is a fixed L ≤ 6 cycles. | A TDC event is visible to `wait tdc` / `mov tdcf` a few cycles after the edge. `tdc_pulse_measure` needs high time ≥ L + 3 clk and low time ≥ L + 5 clk so that each event is popped before the next arrives. No events for 7 clk after a channel is enabled. |
+| **TDC inputs are not synchronised.** Event latency from stage-1 capture to `valid` is L = 3 cycles. | A TDC event is visible to `wait tdc` / `mov tdcf` a few cycles after the edge. `tdc_pulse_measure` needs high time ≥ L + 3 clk and low time ≥ L + 5 clk so that each event is popped before the next arrives. No events for 7 clk after a channel is enabled. |
 | **One tick per instruction**, plus `[d]` ticks of delay. A stall retries every tick. | Timing is exact and data-independent; a stalled instruction resumes up to one tick after its condition becomes true. |
 | **Fractional divider.** Ticks follow the `div_acc` pattern. | With `FRAC ≠ 0`, individual ticks are 1 clk early or late; the average is exact. |
 | **Forced instruction.** A write to `INSTR_LO` committed at edge *e* executes at edge *e + 1*, regardless of EN, divider, delay or halted. That cycle's normal tick is lost (the delay counter is not decremented); `div_acc` still advances. The delay field is ignored. A forced instruction that would stall does nothing (no side-set either; §12 marks this as confirmed in the ISS only). | `.init` uses this for idle levels. Do not use a forced instruction that can stall (for example `evt set k wait`, or a `pull block` on an empty FIFO). |
@@ -850,8 +850,8 @@ All numbers are in `clk` cycles (20 ns at 50 MHz). Sources: §1, §2, §4,
   and `spi_master` reads MISO on P9; `test/test_concurrency.py` moves I2C to
   P10/P11 with `SDA=10`.
 - **`owns=` uses `-` as a range separator**: `owns=8-11` is P8–P11, and
-  `owns=SCL-1` is read as the empty range SCL..1 (no pin is owned, no error).
-  Write `owns=SDA,SDA+1`.
+  `owns=SCL-1` would be the empty range SCL..1; the assembler rejects it
+  ("empty pin range"). Write `owns=SDA,SDA+1`.
 - **Side-set without `opt` is required on every instruction**, including
   `.init` instructions (`.init set pins, 1 side 0`).
 - **Side-set acts during stalls.** This is useful (§1.3), but a stalled

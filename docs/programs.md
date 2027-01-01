@@ -309,7 +309,7 @@ divider.
   `width = ΔC·T − LUT[fine_fall] + LUT[fine_rise]`, with the LUT from
   `tools/calib` (`docs/tdc.md` §3). The `pol` bits show whether the pairing
   is out of step (input high at start); the host then RESTARTs the lane.
-- **Limits**: high time ≥ L + 3 clk and low time ≥ L + 5 clk (L ≤ 6, spec
+- **Limits**: high time ≥ L + 3 clk and low time ≥ L + 5 clk (L = 3, spec
   §6.2); pulses shorter than 65536 clk (1.31 ms). Each push blocks on a full
   RX FIFO; a pulse arriving meanwhile is dropped (`FLAGS.TDC1_OVR`).
 - **Accuracy in simulation** (behavioural delay cells, τ calibrated from a
@@ -334,8 +334,9 @@ divider.
 - **Limits**: both pushes block on a full RX FIFO (2 edges); edges that arrive
   while the lane is blocked and an event is pending are dropped
   (`FLAGS.TDC0_OVR`).
-- **Tests**: `programs/tdc_stream.vasm` itself is not run by any test.
-  `test/test_tdc.py::test_wait_tdc_stream` runs an inline copy of the same 5
-  instructions on lane 2 with channel 1 (SRC 13, `glitch=0`) and checks 20
-  edges: FIFO words equal `LAST_C`/`LAST_F` and the model, no overrun, lane
-  stalled on `wait` between events.
+- **Tests**: `test/test_tdc.py::test_tdc_stream_program` loads
+  `programs/tdc_stream.vasm` itself (channel 0 on `uio_in[0]`, lane 0) and checks
+  10 edges against the model. `test/test_tdc.py::test_wait_tdc_stream` runs an
+  inline copy of the same 5 instructions on lane 2 with channel 1 (SRC 13,
+  `glitch=0`) and checks 20 edges: FIFO words equal `LAST_C`/`LAST_F` and the
+  model, no overrun, lane stalled on `wait` between events.
