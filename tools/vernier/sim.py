@@ -17,10 +17,29 @@ def _bit(handle, i: int) -> str:
     return str(handle.value[i])
 
 
+_CLOCKS: dict = {}
+
+
 async def start_clock(dut, clk_ns: float = CLK_NS):
+    """Start clk, or keep the clock already running on it.
+
+    Tests call bringup/setup several times; a second Clock on the same signal
+    would add edges (two drivers toggling out of phase). A running clock with
+    the same period is reused; one with another period is stopped first. Clocks
+    from earlier tests are finished (cocotb ends their task) and get replaced.
+    """
     from cocotb.clock import Clock
 
-    return Clock(dut.clk, clk_ns, unit="ns").start()
+    key = id(dut)
+    prev = _CLOCKS.get(key)
+    if prev is not None and not prev[1].done():
+        if prev[2] == clk_ns:
+            return prev[1]
+        prev[0].stop()
+    clock = Clock(dut.clk, clk_ns, unit="ns")
+    task = clock.start()
+    _CLOCKS[key] = (clock, task, clk_ns)
+    return task
 
 
 async def reset(dut, cycles: int = 10, settle: int = 8) -> None:
