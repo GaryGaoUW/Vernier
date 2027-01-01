@@ -32,13 +32,11 @@ def _int(s):
 
 
 def _defines(items):
+    """-D NAME=VALUE, VALUE evaluated like vasm.py -D (numbers or expressions)."""
     out = {}
     for it in items or []:
         k, _, v = it.partition("=")
-        try:
-            out[k] = int(v, 0)
-        except ValueError:
-            out[k] = float(v)
+        out[k] = vasm.evaluate(v, {})
     return out
 
 
