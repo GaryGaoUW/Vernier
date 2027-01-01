@@ -9,7 +9,7 @@ semantics: `docs/isa.md`. Normative behaviour: `docs/spec.md`.
 - **Defaults** (lane, pins, rates) are the `.define` values in each file. Change
   them with `-D NAME=VALUE` or in a copy of the file.
 - **Measured values** come from the RTL regression of 2027-01-01
-  (105 of 105 cocotb tests passed) unless marked otherwise. All simulations use
+  (106 of 106 cocotb tests passed) unless marked otherwise. All simulations use
   `clk` = 50 MHz.
 
 ---
