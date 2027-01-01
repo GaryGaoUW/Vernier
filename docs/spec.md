@@ -133,7 +133,7 @@ Thresholds: a `PUSH_THR`/`PULL_THR` value of 0 or > 16 means 16. `OUT_COUNT` > 1
 
 | State | Width | Reset |
 |-------|-------|-------|
-| PC | 6 | 0 |
+| PC | 5 | 0 |
 | X, Y | 16 each | 0 |
 | ISR, OSR | 16 each | 0 |
 | isr_cnt | 0–16 | 0 |
@@ -355,8 +355,8 @@ Pending event register: 1 deep. Only the channel's `OWNER` lane can pop it
 (`MOV …, TDCFc` from another lane returns the word without popping). While `FREEZE`=1
 no events are generated. New event while valid → dropped, `FLAGS.TDCn_OVR` set.
 EVCOUNT/GLCOUNT/LAST_C/LAST_F update on every detected event (including dropped).
-Event latency from stage-1 capture to `valid`: fixed L cycles (L ≤ 6; exact value
-recorded here after RTL).
+Event latency from stage-1 capture to `valid`: L = 3 cycles (measured in
+`test/test_tdc.py::test_fine_accuracy`; LAST_*/EVCOUNT update at the same edge).
 
 ### 6.3 Calibration sources
 
@@ -413,7 +413,7 @@ dont-touch). Enabled by `RO[0]`. Its only load is the TDC source mux.
     set x, 7        side 0 [7]
 bitloop:
     out pins, 1
-    jmp x-- bitloop        [6]
+    jmp x--, bitloop       [6]
 .wrap
 .lane 0 clkdiv=27.125 out_base=0 out_count=1 side_base=0 jmp_pin=8 out_shr=1
 .define BAUD 115200
@@ -422,7 +422,10 @@ bitloop:
 Mnemonics follow §5 (`jmp`, `wait`, `in`, `out`, `push`, `pull`, `mov`, `evt`, `set`,
 `add`/`sub`). Delay `[n]`, side-set `side v`. Errors: `file:line: message` for IMEM
 overflow, delay/side-set out of range, unknown symbol, illegal operand, clock
-divider out of range.
+divider out of range. The EVT clear form is written `evt clr`. The assembler also
+accepts `nop`, `.word`, `.tdc`, `.fdly`, `.ro`, `wait time` (no polarity) and the
+MOV operators `!`/`~` (invert) and `::` (bit reverse); `docs/isa.md` is the complete
+reference of the accepted syntax.
 
 ### 10.2 Image (JSON)
 
@@ -444,7 +447,8 @@ Each statement and `.lane` option uses the `.define` values in effect at its lin
 `vernier.Device(transport)` provides `write_imem`, `write_reg`,
 `read_reg`, `txf_write`, `rxf_read`, `tdc_snapshot`, `load(image)`.
 Implementations: `CocotbTransport` (bit-bangs ui_in[7:5], samples uo_out[7]),
-`Rp2350Transport` (later).
+`SerialTransport` (Tiny Tapeout demo board running
+`tools/vernier/board/vernier_host.py`).
 
 ---
 
