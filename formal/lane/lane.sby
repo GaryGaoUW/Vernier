@@ -1,20 +1,13 @@
 # vn_lane with free inputs against a reference decoder (spec §4, §5, §12).
-# ewait / haltflag: optional spec checks that currently fail (see README).
 [tasks]
 prove
 cover
-ewait
-haltflag
 
 [options]
 prove: mode prove
 prove: depth 2
 cover: mode cover
 cover: depth 14
-ewait: mode bmc
-ewait: depth 12
-haltflag: mode bmc
-haltflag: depth 12
 multiclock off
 
 [engines]
@@ -25,8 +18,6 @@ read -formal vn_util.v
 read -formal vn_lane.v
 prove: read -formal lane_fv.v
 cover: read -formal lane_fv.v
-ewait: read -formal -DLANE_EWAIT lane_fv.v
-haltflag: read -formal -DLANE_HALTFLAG lane_fv.v
 hierarchy -top lane_fv
 proc -norom
 flatten

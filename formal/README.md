@@ -10,7 +10,7 @@ bash scripts/formal.sh lane host:prove # one group (lane) or one group:task (hos
 bash scripts/formal.sh -j 8            # more parallel jobs
 bash scripts/formal.sh --list          # job table (expected result, timeout)
 FORMAL_TIMEOUT=60 bash scripts/formal.sh   # override every per-job timeout
-python formal/vcdtab.py .cache/formal/lane_ewait/engine_0/trace.vcd m_pc m_ewait evt_set
+python formal/vcdtab.py .cache/formal/lane_cover/engine_0/trace0.vcd m_pc m_ewait evt_set
                                        # print a counterexample trace as a table
 ```
 
@@ -22,7 +22,7 @@ two verified programs or the assembler).
 ## Results
 
 Local run (macOS arm64, 8 cores, `-j 4`), Yosys 0.72 (YoWASP), z3 5.5.0:
-all 18 jobs have their expected result, **total wall time 528 s**.
+all 16 jobs pass, **total wall time about 7 min**.
 
 | Job | Mode | Depth | Result | Time |
 |-----|------|-------|--------|------|
@@ -32,8 +32,6 @@ all 18 jobs have their expected result, **total wall time 528 s**.
 | `host:cover` | cover | 260 | all 8 covers reached | 17 s |
 | `lane:prove` | k-induction | 2 | proven | 9 s |
 | `lane:cover` | cover | 14 | all 24 covers reached | 9 s |
-| `lane:ewait` | BMC | 12 | **fails (expected)**, see Findings 1 | 9 s |
-| `lane:haltflag` | BMC | 12 | **fails (expected)**, see Findings 2 | 10 s |
 | `top:comb` | k-induction, every state | 2 | proven | 88 s |
 | `top:comb_cover` | cover, arbitrary start state | 4 | all 6 covers reached | 149 s |
 | `top:reset` | k-induction | 4 | proven | 18 s |
@@ -46,8 +44,7 @@ all 18 jobs have their expected result, **total wall time 528 s**.
 | `spi_master:cover` | cover | 70 | both covers reached (whole frame) | 182 s |
 
 "proven" means k-induction closed: the property holds in every reachable state, with no
-bound on time. No job relies on a bounded result. The two xfail jobs are BMC on purpose:
-they exist to produce a short counterexample from reset.
+bound on time. No job relies on a bounded result.
 
 ## What each job checks
 
@@ -188,27 +185,25 @@ fail at the first data bit (BMC, step 30).
 
 ## Findings
 
-### 1. `lane:ewait` — EVT set-wait hidden bit survives a PC write (spec §12)
+Two properties failed on the RTL as first written. Both were RTL deviations from the
+spec, and both were fixed in `src/vn_lane.v` before the RTL freeze. The checks are now
+part of `lane:prove`; run against the old RTL, `lane:prove` fails at the set-wait check.
+
+### 1. EVT set-wait hidden bit survived a PC write (spec §12) — fixed
 §12: "`EVT set wait` keeps one hidden state bit (set already done); cleared on
-completion, RESTART, or a PC write." In `src/vn_lane.v` the bit `ewait` is only updated
-when `exec_norm` and only by the EVT instruction (`n_ewait` defaults to `ewait`), so a
-PC write does not clear it.
+completion, RESTART, or a PC write." The RTL updated the bit `ewait` only in normal
+execution and only from the EVT instruction, so a PC write did not clear it.
+Counterexample (12 steps from reset): the lane executes `evt set 1 wait` → EVT1 set,
+lane stalls, `ewait` = 1; the host forces `jmp 16` → PC = 16, `ewait` still 1. The next
+`evt set <i> wait` the lane reached skipped the set and only waited for EVT[i] = 0, so it
+could complete without ever raising its flag.
+Fix: every committed PC write (normal or forced) clears `ewait`.
 
-Counterexample (12 steps from reset, `.cache/formal/lane_ewait/engine_0/trace.vcd`):
-lane executes `evt set 1 wait` (0x60301) normally → EVT1 set, lane stalls, `ewait`=1;
-host forces `jmp 16` (0x078D0) → PC = 16, `ewait` still 1. The next `evt set <i> wait`
-the lane reaches skips the set and only waits for EVT[i] = 0, so it can complete without
-ever raising its flag. The ISS (`test/iss/model.py`) clears the bit on a forced PC
-write. A normal PC write with the bit set is possible only if the host rewrites the IMEM
-word under a stalled lane; the job checks the forced case.
-Confidence: high (direct reading of the RTL agrees with the trace).
-
-### 2. `lane:haltflag` — a second illegal instruction does not raise FLAGS.HALT (§5.8)
-§5.8: an illegal instruction "sets `halted`, sets `FLAGS.HALT[n]`". The RTL raises the
-flag event only on the transition (`halt_evt <= !halted`). Trace (12 steps): illegal MOV
-halts the lane (event raised); the host forces another illegal instruction (0xC3810)
-while the lane is halted → no event. Visible only if the host cleared FLAGS.HALT (W1C)
-in between. The ISS sets the flag every time. Confidence: high; impact low.
+### 2. A second illegal instruction did not raise FLAGS.HALT (§5.8) — fixed
+§5.8: an illegal instruction "sets `halted`, sets `FLAGS.HALT[n]`". The RTL raised the
+flag event only on the transition (`halt_evt <= !halted`), so a forced illegal
+instruction on a halted lane did not set the flag again after the host had cleared it
+(W1C). Fix: every executed illegal instruction raises the event.
 
 ### Other observations (not failures)
 - FREEZE takes effect on events one clk after the TCTRL write (the event stage uses the

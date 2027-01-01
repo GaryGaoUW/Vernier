@@ -35,9 +35,9 @@
  *             (WAIT evt pol=1 completion is a clear); TDC pop only by a
  *             committed MOV from TDCF0/1 and X receives the TDCF word; FIFO
  *             push/pop only by committed instructions
- * Optional checks (separate expected-fail tasks, see formal/README.md):
- *   LANE_EWAIT     §12: a forced PC write clears the EVT set-wait hidden bit
- *   LANE_HALTFLAG  §5.8: every executed illegal instruction raises FLAGS.HALT
+ * History:
+ *   (the former LANE_EWAIT / LANE_HALTFLAG checks found two RTL deviations;
+ *   after the RTL fix they are part of the prove task)
  */
 
 `default_nettype none
@@ -352,12 +352,9 @@ module lane_fv (
         assert (m_stalled == $past(m_stalled) && m_ewait == $past(m_ewait));
         assert (pin_out == $past(pin_out) && pin_dir == $past(pin_dir));
         assert ($past(no_fx));
-        if ($past(!m_halted)) assert (halt_evt);
-`ifdef LANE_HALTFLAG
-        assert (halt_evt);
-`endif
+        assert (halt_evt);  // §5.8: every executed illegal instruction raises FLAGS.HALT
       end
-      if (halt_evt) assert ($past(r_exec && r_illegal && !restart && !m_halted));
+      if (halt_evt) assert ($past(r_exec && r_illegal && !restart));
 
       // stall, normal execution (§4.3): only side-set (+ EVT set-wait phase 1)
       if ($past(r_exec_norm && r_legal && r_stall && !restart)) begin
@@ -399,13 +396,9 @@ module lane_fv (
           assert (m_x == $past(tdc_fine0));
         if ($past(op == 4'd5 && f3 == 3'd1 && w[7:6] == 2'd0 && f5 == 5'd11))
           assert (m_x == $past(tdc_fine1));
-`ifdef LANE_EWAIT
-        // §12: the EVT set-wait hidden bit is cleared by a PC write. Checked
-        // for forced instructions (the host's way to move a lane stuck in
-        // `evt set wait`); a normal PC write with the bit set needs the host
-        // to rewrite the IMEM word under a stalled lane.
-        if ($past(r_forced && r_pc_write)) assert (!m_ewait);
-`endif
+        // §12: the EVT set-wait hidden bit is cleared by a PC write (normal or
+        // forced instruction)
+        if ($past(r_pc_write)) assert (!m_ewait);
       end
     end
   end

@@ -45,8 +45,6 @@ host:prove        pass   600
 host:cover        pass   600
 lane:prove        pass   600
 lane:cover        pass   600
-lane:ewait        xfail  600
-lane:haltflag     xfail  600
 top:comb          pass   900
 top:comb_cover    pass   900
 top:reset         pass   900
