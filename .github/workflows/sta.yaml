@@ -49,6 +49,7 @@ jobs:
       - name: LibreLane up to post-GRT STA
         shell: bash
         run: |
+          mkdir -p runs/wokwi
           python -m librelane --docker-no-tty --dockerized --pdk ihp-sg13cmos5l \
             --run-tag wokwi --force-run-dir runs/wokwi --hide-progress-bar \
             --to OpenROAD.STAMidPNR-3 src/config_merged.json
@@ -57,7 +58,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          d=$(ls -d runs/wokwi/*-openroad-stamidpnr-3 2>/dev/null | head -1)
+          d=$(ls -d runs/wokwi/*-openroad-stamidpnr-3 2>/dev/null | head -1 || true)
           {
             echo "## Post-GRT STA (slow corner)"
             if [ -n "$d" ]; then
