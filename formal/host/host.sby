@@ -1,0 +1,48 @@
+# vn_host: SPI host port against an independent reference decoder (spec §2).
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 260
+multiclock off
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal vn_util.v
+read -formal vn_host.v
+prove: read -formal host_fv.v
+cover: read -formal -DHOST_SEQ host_fv.v
+hierarchy -top host_fv
+proc -norom
+flatten
+connect -nounset -set m_s0 \dut.u_sync.s0
+connect -nounset -set m_s1 \dut.u_sync.s1
+connect -nounset -set m_sck_d \dut.sck_d
+connect -nounset -set m_bitcnt \dut.bitcnt
+connect -nounset -set m_rx_sr \dut.rx_sr
+connect -nounset -set m_phase \dut.phase
+connect -nounset -set m_wb \dut.wb
+connect -nounset -set m_rwb \dut.rwb
+connect -nounset -set m_cmd \dut.cmd
+connect -nounset -set m_ptr \dut.ptr
+connect -nounset -set m_rptr \dut.rptr
+connect -nounset -set m_rlatch \dut.rlatch
+connect -nounset -set m_tx_next \dut.tx_next
+connect -nounset -set m_tx_sr \dut.tx_sr
+connect -nounset -set m_wacc \dut.wacc
+connect -nounset -set m_prep \dut.prep
+connect -nounset -set m_pop_req \dut.pop_req
+connect -nounset -set m_pop_empty \dut.pop_empty
+connect -nounset -set m_pop_arm \dut.pop_arm
+prep -top host_fv
+
+[files]
+../../src/vn_util.v
+../../src/vn_host.v
+host_fv.v
