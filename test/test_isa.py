@@ -3,10 +3,20 @@
 
 Run:  cd test && make COCOTB_TEST_MODULES=test_isa
 Env:  ISA_SEED          base seed for random programs (default: time based, printed)
-      ISA_RANDOM_N      number of random programs (default 50)
-      ISA_RANDOM_CYCLES cycles per random program after enable (default 2000)
+      ISA_RANDOM_N      number of random programs (default 50; 400 with ISA_LONG=1)
+      ISA_RANDOM_CYCLES cycles per random program after enable (default 2000;
+                        4000 with ISA_LONG=1)
+      ISA_LONG          1 = long run (defaults above), e.g. nightly
+      ISA_GEN           random generator: v2 (default, coverage-directed,
+                        test/harness/isa_gen.py) or v1 (iss.programs.random_program)
       ISA_PROGRAM       run only random program index i (reproduce one failure)
+      ISA_COV_MIN       fail test_isa_random if functional coverage (%) is below this
+      ISA_COV_STEM      report file name stem (default isa_random_<gen>)
       VERNIER_HOST_K    expected host-write latency K (overrides HOST_WRITE_LATENCY)
+
+Functional coverage (test/coverage/isa_cov.py) is sampled from the ISS during the
+lockstep; test_isa_random writes test/sim_build/coverage/isa_random_<gen>.{json,md}
+and the directed tests write isa_directed.{json,md}. scripts/coverage.sh wraps this.
 
 How lockstep works
 ------------------
@@ -45,10 +55,17 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+# test/coverage holds plain modules (not a package: the name would shadow coverage.py)
+sys.path.insert(0, str(Path(__file__).resolve().parent / "coverage"))
 
 from iss import LaneCfg, Vernier, ctrl, isa, lane_base, tdc_base  # noqa: E402
 from iss.model import R_CTRL, R_FLAGS, R_OWNER_HI, R_TB  # noqa: E402
-from iss.programs import DIRECTED, Program, random_program  # noqa: E402
+from iss.programs import DIRECTED, Program  # noqa: E402
+from isa_cov import IsaCoverage, coverage_iss  # noqa: E402
+from harness.isa_gen import program_list  # noqa: E402
+
+COV_DIR = Path(__file__).resolve().parent / "sim_build" / "coverage"
+_DIRECTED_COV = IsaCoverage("directed")
 
 SPI_HALF = 5          # clk cycles per SCK half period (f_SCK = f_clk / 10)
 CS_BIT, MOSI_BIT, SCK_BIT, MISO_BIT = 5, 6, 7, 7
@@ -287,21 +304,30 @@ async def run_program(dut, p: Program, K: int, log=None, iss_cls=Vernier):
     h.t_en = await h.write_regs(R_CTRL, [p.enable_value()])
     h.rng = random.Random(p.input_seed)
     h.activity, h.ext_activity = p.input_activity, p.ext_activity
-    hw = sorted(p.host_writes)
-    while h.cycle - h.t_en < p.cycles:
-        if hw and h.cycle - h.t_en >= hw[0][0]:
-            _, a, vals = hw.pop(0)
-            await h.write_regs(a, vals)
-        else:
-            await h.tick()
-    await h.write_regs(R_CTRL, [0])
-    await h.idle(8)
+    # (cycle, addr, [values]) register writes; v2 generator also uses
+    # (cycle, ("txf", lane), [words]) and (cycle, ("rxf", lane), n_words)
+    hw = sorted(p.host_writes, key=lambda e: e[0])
     diffs = []
 
     def cmp(what, got, exp, skip=()):
         for i, (g, e) in enumerate(zip(got, exp)):
             if i not in skip and g != e:
                 diffs.append(f"  {what}[{i}]: expected 0x{e:04x} got 0x{g:04x}")
+
+    while h.cycle - h.t_en < p.cycles:
+        if hw and h.cycle - h.t_en >= hw[0][0]:
+            t, a, vals = hw.pop(0)
+            if isinstance(a, tuple) and a[0] == "txf":
+                await h.txf_write(a[1], vals)
+            elif isinstance(a, tuple):
+                got, exp = await h.rxf_read(a[1], vals)
+                cmp(f"mid-run rxf lane{a[1]} @+{t}", got, exp)
+            else:
+                await h.write_regs(a, vals)
+        else:
+            await h.tick()
+    await h.write_regs(R_CTRL, [0])
+    await h.idle(8)
 
     got, exp = await h.read_regs(0x00, 10)
     cmp("global 0x00", got, exp, skip=(R_TB,))
@@ -410,7 +436,8 @@ def _directed(mk):
         K = await get_K(dut, dut._log)
         p = mk()
         dut._log.info("program:\n" + p.listing())
-        await run_program(dut, p, K, dut._log)
+        await run_program(dut, p, K, dut._log, iss_cls=coverage_iss(_DIRECTED_COV))
+        _DIRECTED_COV.write(COV_DIR, "isa_directed", {"programs": "iss.programs.DIRECTED"})
     name = f"test_isa_{mk.__name__[2:]}"
     t.__name__ = t.__qualname__ = name
     return name, cocotb.test(name=name)(t)
@@ -426,25 +453,43 @@ del _mk, _name, _t
 async def test_isa_random(dut):
     await _start(dut)
     K = await get_K(dut, dut._log)
+    long_run = os.environ.get("ISA_LONG", "0") not in ("", "0")
     seed = int(os.environ.get("ISA_SEED", int(time.time()) % 100000))
-    n = int(os.environ.get("ISA_RANDOM_N", 50))
-    cycles = int(os.environ.get("ISA_RANDOM_CYCLES", 2000))
+    n = int(os.environ.get("ISA_RANDOM_N", 400 if long_run else 50))
+    cycles = int(os.environ.get("ISA_RANDOM_CYCLES", 4000 if long_run else 2000))
+    gen = os.environ.get("ISA_GEN", "v2")
     only = os.environ.get("ISA_PROGRAM")
-    idx = [int(only)] if only is not None else range(n)
-    dut._log.info(f"random ISA programs: ISA_SEED={seed} N={n} cycles={cycles} "
-                  f"(reproduce one: ISA_SEED={seed} ISA_PROGRAM=<i>)")
+    t_gen = time.time()
+    if only is not None:
+        progs = [(int(only), program_list(gen, seed, n, cycles, upto=int(only))[-1])]
+    else:
+        progs = list(enumerate(program_list(gen, seed, n, cycles)))
+    t_gen = time.time() - t_gen
+    dut._log.info(f"random ISA programs: ISA_GEN={gen} ISA_SEED={seed} N={n} cycles={cycles} "
+                  f"(reproduce one: ISA_GEN={gen} ISA_SEED={seed} ISA_PROGRAM=<i>)")
+    cov = IsaCoverage(f"random gen={gen}")
+    iss_cls = coverage_iss(cov)
     failures = []
-    for i in idx:
-        p = random_program(seed * 1000 + i, cycles)
-        p.seed_info = f"ISA_SEED={seed} ISA_PROGRAM={i}"
+    t0 = time.time()
+    for i, p in progs:
+        p.seed_info = f"ISA_GEN={gen} ISA_SEED={seed} ISA_PROGRAM={i}"
         try:
-            await run_program(dut, p, K, dut._log)
+            await run_program(dut, p, K, dut._log, iss_cls=iss_cls)
         except Mismatch as e:
             failures.append(str(e))
             dut._log.error(str(e).split("\n")[0])
+    meta = {"gen": gen, "seed": seed, "N": len(progs), "cycles": cycles,
+            "failed": len(failures), "gen_s": round(t_gen, 1), "wall_s": round(time.time() - t0, 1)}
+    pj, pm = cov.write(COV_DIR, os.environ.get("ISA_COV_STEM", f"isa_random_{gen}"), meta)
+    dut._log.info("\n" + cov.table(" ".join(f"{k}={v}" for k, v in meta.items()))
+                  + f"\nreport: {pm}")
     if failures:
-        raise Mismatch(f"{len(failures)}/{len(idx)} random programs failed; first:\n"
+        raise Mismatch(f"{len(failures)}/{len(progs)} random programs failed; first:\n"
                        + failures[0])
+    cmin = os.environ.get("ISA_COV_MIN")
+    if cmin is not None and only is None:
+        pct = cov.summary()["percent"]
+        assert pct >= float(cmin), f"ISA functional coverage {pct} % < ISA_COV_MIN={cmin} %"
 
 
 class _MutantIss(Vernier):
