@@ -177,7 +177,16 @@ module vn_lane #(
   // ---------------------------------------------------------------------------
   wire [24:0] div_val = {(clkdiv_int == 16'd0) ? 17'h10000 : {1'b0, clkdiv_int}, clkdiv_frac};
   wire [24:0] acc_p = div_acc + 25'd256;
-  wire div_tick = en && (acc_p >= div_val);
+  // The 25-bit compare is computed one cycle ahead from the next accumulator
+  // and the next divider value (div_cmp == (acc_p >= div_val) at all times), so
+  // the tick that gates the whole execute logic comes straight from a flop.
+  reg div_cmp;
+  wire div_tick = en && div_cmp;
+  wire [24:0] acc_d = (div_rst || restart) ? 25'd0 : en ? (div_tick ? acc_p - div_val : acc_p) : div_acc;
+  wire [15:0] cint_d = (cfg_we && cfg_waddr == 4'h0) ? cfg_wdata : clkdiv_int;
+  wire [7:0] cfrac_d = (cfg_we && cfg_waddr == 4'h1) ? cfg_wdata[7:0] : clkdiv_frac;
+  wire [24:0] div_d = {(cint_d == 16'd0) ? 17'h10000 : {1'b0, cint_d}, cfrac_d};
+  wire cmp_d = (acc_d + 25'd256) >= div_d;
 
   // ---------------------------------------------------------------------------
   // Execute (combinational)
@@ -604,6 +613,7 @@ module vn_lane #(
       isr_cnt  <= 5'd0;
       osr_cnt  <= 5'd16;
       delay    <= 5'd0;
+      div_cmp  <= 1'b1;  // acc 0 + 256 >= DIV 1.0
       div_acc  <= 25'd0;
       halted   <= 1'b0;
       stalled  <= 1'b0;
@@ -617,8 +627,8 @@ module vn_lane #(
       ir       <= imem_data;
 
       // divider
-      if (div_rst || restart) div_acc <= 25'd0;
-      else if (en) div_acc <= div_tick ? acc_p - div_val : acc_p;
+      div_acc <= acc_d;
+      div_cmp <= cmp_d;
 
       // pins (side-set wins over the instruction)
       pin_out <= side_to_out ? ((po_instr & ~side_mask) | side_val) : po_instr;
