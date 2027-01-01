@@ -54,6 +54,10 @@
   "MAX_TRANSITION_CONSTRAINT": 1.0,
   "PL_RESIZER_SETUP_SLACK_MARGIN": 2.0,
   "GRT_RESIZER_SETUP_SLACK_MARGIN": 2.0,
+  "//": "Vernier: optimize for the slow corner, where setup fails (signoff STA trial with",
+  "//": "the settings above: slow +1.11 ns, fast hold +0.13 ns; same settings with the typ",
+  "//": "default corner: see docs/status.md).",
+  "DEFAULT_CORNER": "nom_slow_1p08V_125C",
 
   "//": "Vernier: custom SDC (base.sdc + false paths through the delay lines)",
   "PNR_SDC_FILE": "dir::vernier.sdc",
