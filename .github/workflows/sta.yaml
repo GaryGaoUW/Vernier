@@ -1,10 +1,24 @@
 name: sta
 
-# Early timing check: the same LibreLane flow as gds.yaml, stopped after the
-# post-global-routing resizer and STA (~45 min instead of ~3.5 h). Mid-flow STA
-# only reports DEFAULT_CORNER, so this run sets it to the slow corner.
+# Early timing check: the same LibreLane flow as gds.yaml, stopped at a chosen
+# step. Default: post-GRT STA (~45 min). `to: OpenROAD.STAPostPNR` runs through
+# detailed routing + RCX and gives the signoff STA for all corners (~2.2 h,
+# vs ~3.5 h for the full GDS run). `overrides` is a JSON object merged into
+# the config, so several settings can be tried in parallel.
 on:
   workflow_dispatch:
+    inputs:
+      to:
+        description: "Last LibreLane step"
+        default: "OpenROAD.STAMidPNR-3"
+      overrides:
+        description: "JSON object merged into config_merged.json"
+        default: '{"DEFAULT_CORNER": "nom_slow_1p08V_125C"}'
+      label:
+        description: "Name shown in the run summary"
+        default: "default"
+
+run-name: sta ${{ inputs.label }}
 
 jobs:
   sta:
@@ -34,41 +48,55 @@ jobs:
           pip install -r tt/requirements.txt
           pip install librelane==3.1.0
 
-      - name: Build config (slow corner as DEFAULT_CORNER)
+      - name: Build config (with overrides)
         shell: bash
+        env:
+          OVERRIDES: ${{ inputs.overrides }}
         run: |
           ./tt/tt_tool.py --create-user-config --pdk ihp-sg13cmos5l
           python - <<'EOF'
-          import json
+          import json, os
           p = "src/config_merged.json"
           d = json.load(open(p))
-          d["DEFAULT_CORNER"] = "nom_slow_1p08V_125C"
+          o = json.loads(os.environ["OVERRIDES"] or "{}")
+          assert isinstance(o, dict)
+          d.update(o)
           json.dump(d, open(p, "w"), indent=2)
+          print("overrides:", o)
           EOF
 
-      - name: LibreLane up to post-GRT STA
+      - name: LibreLane
         shell: bash
+        env:
+          TO_STEP: ${{ inputs.to }}
         run: |
           mkdir -p runs/wokwi
           python -m librelane --docker-no-tty --dockerized --pdk ihp-sg13cmos5l \
             --run-tag wokwi --force-run-dir runs/wokwi --hide-progress-bar \
-            --to OpenROAD.STAMidPNR-3 src/config_merged.json
+            --to "$TO_STEP" src/config_merged.json
 
       - name: Timing summary
         if: always()
         shell: bash
+        env:
+          LABEL: ${{ inputs.label }}
+          OVERRIDES: ${{ inputs.overrides }}
         run: |
-          d=$(ls -d runs/wokwi/*-openroad-stamidpnr-3 2>/dev/null | head -1 || true)
           {
-            echo "## Post-GRT STA (slow corner)"
-            if [ -n "$d" ]; then
-              echo '```'
-              python -c "import json;m=json.load(open('$d/or_metrics_out.json'));[print(k,m[k]) for k in sorted(m) if 'setup' in k or 'hold' in k]"
-              awk '/Startpoint/{c++} c==1 && n++<120' "$d/max.rpt"
-              echo '```'
+            echo "## STA: $LABEL"
+            echo '```'
+            echo "overrides: $OVERRIDES"
+            post=$(ls -d runs/wokwi/*-openroad-stapostpnr 2>/dev/null | tail -1 || true)
+            mid=$(ls -d runs/wokwi/*-openroad-stamidpnr* 2>/dev/null | sort -t- -k1,1n | tail -1 || true)
+            if [ -n "$post" ] && [ -f "$post/summary.rpt" ]; then
+              cat "$post/summary.rpt"
+            elif [ -n "$mid" ]; then
+              echo "$mid"
+              python -c "import json;m=json.load(open('$mid/or_metrics_out.json'));[print(k,m[k]) for k in sorted(m) if 'setup' in k or 'hold' in k]"
             else
-              echo "flow did not reach STAMidPNR-3"
+              echo "no STA step reached"
             fi
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload reports
@@ -78,7 +106,13 @@ jobs:
           name: sta_logs
           path: |
             runs/wokwi/*-openroad-stamidpnr*/
+            runs/wokwi/*-openroad-stapostpnr/summary.rpt
+            runs/wokwi/*-openroad-stapostpnr/*/max.rpt
+            runs/wokwi/*-openroad-stapostpnr/*/min.rpt
+            runs/wokwi/*-openroad-stapostpnr/*/violator_list.rpt
+            runs/wokwi/*-openroad-stapostpnr/*/checks.rpt
             runs/wokwi/*-openroad-resizertiming*/*.log
             runs/wokwi/*-openroad-repairdesign*/*.log
             runs/wokwi/*-openroad-globalrouting/*.log
+            runs/wokwi/final/metrics.json
             runs/wokwi/flow.log
