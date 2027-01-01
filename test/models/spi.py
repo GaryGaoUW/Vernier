@@ -19,7 +19,12 @@ Checks (each appends a message to `errors`):
   - MOSI setup: MOSI changed less than t_setup_ns before a sample edge, or in
     the same time step as the sample edge (always flagged; the sampled value
     is then the one before the change, like a flop with zero hold).
-  - MOSI hold: MOSI changed less than t_hold_ns after a sample edge.
+  - MOSI hold: MOSI changed less than t_hold_ns after a sample edge. This
+    is also checked when the change coincides with the other (shift) SCK edge,
+    which is where a CPHA=1 controller changes MOSI.
+  - CS lead / lag (optional, t_lead_ns / t_lag_ns > 0): first SCLK edge less
+    than t_lead_ns after CS assertion, or CS deasserted less than t_lag_ns
+    after the last SCLK edge of the frame.
   - SCLK, MOSI (at a sample edge) or CS is X/Z while it matters.
 
 Timing model: the monitor wakes on any change of SCLK/MOSI/CS, waits for
@@ -60,6 +65,7 @@ class SpiTarget:
                  miso=None, cpol: int = 0, cpha: int = 0, msb_first: bool = True,
                  word_bits: int = 8, cs_active_low: bool = True, t_setup_ns: float = 0.0,
                  t_hold_ns: float = 0.0, miso_delay_ns: float = 5.0, fill: int = 0xFF,
+                 t_lead_ns: float = 0.0, t_lag_ns: float = 0.0,
                  on_word: Optional[Callable[[int], Optional[List[int]]]] = None,
                  name: str = "spi_target"):
         if cpol not in (0, 1) or cpha not in (0, 1):
@@ -71,6 +77,8 @@ class SpiTarget:
         self.cs_active_low = cs_active_low
         self.t_setup_ps = int(t_setup_ns * 1000)
         self.t_hold_ps = int(t_hold_ns * 1000)
+        self.t_lead_ps = int(t_lead_ns * 1000)
+        self.t_lag_ps = int(t_lag_ns * 1000)
         self.miso_delay_ps = max(1, int(miso_delay_ns * 1000))
         self.fill = fill & ((1 << word_bits) - 1)
         self.on_word = on_word
@@ -145,6 +153,7 @@ class SpiTarget:
         self._cur_tx = self.fill
         self._cur_from_queue = False
         self._last_sample = None
+        self._last_sclk_edge = None
 
     def _frame_end(self, t: int) -> None:
         self._in_frame = False
@@ -199,11 +208,20 @@ class SpiTarget:
             elif cs_changed and was and not act:
                 if sclk_changed:
                     self._err("SCLK edge in the same time step as CS deassertion")
+                if self.t_lag_ps and self._last_sclk_edge is not None \
+                        and t - self._last_sclk_edge < self.t_lag_ps:
+                    self._err(f"CS lag: deasserted {(t - self._last_sclk_edge) / 1000:.3f} ns after "
+                              f"the last SCLK edge (min {self.t_lag_ps / 1000:.3f} ns)")
                 self._frame_end(t)
 
             in_frame = act and was  # edges count only while CS was and is active
+            sample_now = False
+            if sclk_changed and in_frame and sclk in ("0", "1") and p_sclk in ("0", "1"):
+                lead = (sclk == "1") if self.cpol == 0 else (sclk == "0")
+                sample_now = lead if self.cpha == 0 else not lead
             if mosi_changed and self._in_frame:
-                if self._last_sample is not None and not sclk_changed \
+                # a change in the time step of a sample edge is reported below
+                if self._last_sample is not None and not sample_now \
                         and t - self._last_sample < self.t_hold_ps:
                     self._err(f"MOSI hold violation: changed {(t - self._last_sample) / 1000:.3f} ns "
                               f"after sample edge (min {self.t_hold_ps / 1000:.3f} ns)")
@@ -212,6 +230,11 @@ class SpiTarget:
                 if sclk not in ("0", "1") or p_sclk not in ("0", "1"):
                     self._err(f"SCLK is '{sclk}' while CS active")
                 else:
+                    if self.t_lead_ps and self._last_sclk_edge is None \
+                            and t - self._t_start < self.t_lead_ps:
+                        self._err(f"CS lead: first SCLK edge {(t - self._t_start) / 1000:.3f} ns "
+                                  f"after CS assertion (min {self.t_lead_ps / 1000:.3f} ns)")
+                    self._last_sclk_edge = t
                     rising = sclk == "1"
                     leading = rising if self.cpol == 0 else not rising
                     sample_edge = leading if self.cpha == 0 else not leading
