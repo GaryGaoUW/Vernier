@@ -1,0 +1,83 @@
+name: sta
+
+# Early timing check: the same LibreLane flow as gds.yaml, stopped after the
+# post-global-routing resizer and STA (~45 min instead of ~3.5 h). Mid-flow STA
+# only reports DEFAULT_CORNER, so this run sets it to the slow corner.
+on:
+  workflow_dispatch:
+
+jobs:
+  sta:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Checkout tt-support-tools
+        uses: actions/checkout@v7
+        with:
+          repository: TinyTapeout/tt-support-tools
+          ref: main
+          path: tt
+
+      - name: Setup python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install tools
+        shell: bash
+        run: |
+          pip install -r tt/requirements.txt
+          pip install librelane==3.1.0
+
+      - name: Build config (slow corner as DEFAULT_CORNER)
+        shell: bash
+        run: |
+          ./tt/tt_tool.py --create-user-config --pdk ihp-sg13cmos5l
+          python - <<'EOF'
+          import json
+          p = "src/config_merged.json"
+          d = json.load(open(p))
+          d["DEFAULT_CORNER"] = "nom_slow_1p08V_125C"
+          json.dump(d, open(p, "w"), indent=2)
+          EOF
+
+      - name: LibreLane up to post-GRT STA
+        shell: bash
+        run: |
+          python -m librelane --docker-no-tty --dockerized --pdk ihp-sg13cmos5l \
+            --run-tag wokwi --force-run-dir runs/wokwi --hide-progress-bar \
+            --to OpenROAD.STAMidPNR-3 src/config_merged.json
+
+      - name: Timing summary
+        if: always()
+        shell: bash
+        run: |
+          d=$(ls -d runs/wokwi/*-openroad-stamidpnr-3 2>/dev/null | head -1)
+          {
+            echo "## Post-GRT STA (slow corner)"
+            if [ -n "$d" ]; then
+              echo '```'
+              python -c "import json;m=json.load(open('$d/or_metrics_out.json'));[print(k,m[k]) for k in sorted(m) if 'setup' in k or 'hold' in k]"
+              awk '/Startpoint/{c++} c==1' "$d/max.rpt" | head -120
+              echo '```'
+            else
+              echo "flow did not reach STAMidPNR-3"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sta_logs
+          path: |
+            runs/wokwi/*-openroad-stamidpnr*/
+            runs/wokwi/*-openroad-resizertiming*/*.log
+            runs/wokwi/*-openroad-repairdesign*/*.log
+            runs/wokwi/*-openroad-globalrouting/*.log
+            runs/wokwi/flow.log
