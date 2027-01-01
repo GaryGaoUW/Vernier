@@ -1,0 +1,44 @@
+; Pulse-width measurement with sub-clock resolution (TDC channel 1).
+; Input: uio[5] (P13, TDC SRC 13; any TDC source works, spec 3.3).
+;
+; Algorithm: the channel reports both edges (RISE_EN = FALL_EN = 1, glitch
+; events off, W = 383). For every pulse the lane waits for the rising-edge
+; event, keeps its coarse time in Y and pushes its fine word; then waits for
+; the falling-edge event and pushes (coarse_fall - coarse_rise) and the
+; falling fine word. Three RX words per pulse:
+;   w0 = fine word of the rising edge   {valid, pol=1, glitch, nofine, 000, fine}
+;   w1 = dC = coarse_fall - coarse_rise  (mod 2^16, clock periods)
+;   w2 = fine word of the falling edge  {valid, pol=0, ...}
+; Host: t = coarse*T - fine*tau + C (spec 6.2), C cancels in the difference:
+;   width = dC*T - LUT[fine_fall] + LUT[fine_rise]
+; with LUT[k] = (k + 0.5) * tau, tau from tools/calib (taps per period of a
+; clk/2 snapshot, or a code-density LUT). The pol bits show if the pairing
+; is out of step (input high at start-up): the host then RESTARTs the lane.
+; Limits: high time >= L + 3 clk (the rise event must be popped before the
+; fall event arrives, else TDC1_OVR), low time >= L + 5 clk, L <= 6
+; (spec 6.2); pulses < 65536 clk. Each push blocks when the RX FIFO is full,
+; so the host reads >= 3 words per pulse; a pulse that arrives meanwhile is
+; dropped (TDC1_OVR set).
+; Load: the .init pops an event that may still be pending in the channel
+; (e.g. from a calibration run); the TDC registers are written before it.
+; Resources: 10 instructions, 1 lane, TDC channel 1 (owner = lane), 1 input
+; pin, RX FIFO, no events.
+.define LANE 1
+.define SRC 13
+
+.program tdc_pulse_measure
+.wrap_target
+    wait 1 tdc 1                ; rising edge
+    mov y, tdcc1                ; coarse (rise)
+    mov isr, tdcf1              ; fine (rise), pops the event
+    push block                  ; w0
+    wait 1 tdc 1                ; falling edge
+    mov x, tdcc1                ; coarse (fall)
+    sub x, y                    ; dC
+    in x, 16                    ; autopush: w1
+    mov isr, tdcf1              ; fine (fall), pops the event
+    push block                  ; w2
+.wrap
+.init mov y, tdcf1              ; drop an event left pending from earlier use (load time)
+.lane LANE autopush=1 push_thr=16
+.tdc 1 src=SRC owner=LANE window=383 en=1 rise=1 fall=1 glitch=0
