@@ -6,13 +6,18 @@ the independent models in test/models/uart.py.
 Checks come from asynchronous-serial framing (8N1, LSB first, idle 1, start 0,
 stop 1) and the receiver model's mid-bit sampling, not from the RTL.
 
+Baud sweep (test_uart_sweep_tx / test_uart_sweep_rx): SWEEP_CI by default,
+SWEEP_FULL with UART_SWEEP=full (adds the slow rates, ~1 min more wall clock),
+or UART_SWEEP=<baud>,<baud>,... for a custom list.
+
 Run: cd test && make COCOTB_TEST_MODULES=test_proto_uart SIM_BUILD=sim_build/v3
 """
 
+import os
 import random
 
 import cocotb
-from cocotb.triggers import with_timeout
+from cocotb.triggers import RisingEdge, SimTimeoutError, with_timeout
 
 from models.pins import PortBit, SignalBit, VectorWriter
 from models.uart import UartSink, UartSource
@@ -26,6 +31,56 @@ RX_LANE = 1   # defaults in programs/uart_rx.vasm
 BAUDS = [(9600, 3), (115200, 12), (1_000_000, 24)]
 
 MAX_TX_BAUD_ERR_PCT = 2.0
+
+# Baud sweep at 50 MHz: (baud, bytes). 3.125 Mbaud is CLKDIV 2.0 (16 clk per
+# bit), 1.5 Mbaud has the largest fractional-divider rounding (FRAC 43/256).
+SWEEP_FULL = [(9600, 2), (19200, 3), (57600, 4), (115200, 6), (230400, 8), (460800, 8),
+              (921600, 10), (1_000_000, 10), (1_500_000, 10), (2_000_000, 10), (3_125_000, 10)]
+SWEEP_CI = [(57600, 3), (230400, 6), (921600, 8), (1_500_000, 8), (3_125_000, 8)]
+MAX_EDGE_DEV_PCT = 5.0       # TX: each edge within 5 % of a bit of its ideal position
+# TX: measured baud error within one clk per frame (20 ns / 10 bits) of the
+# CLKDIV prediction; the fractional divider moves single edges by 1 clk.
+def max_div_dev_pct(baud):
+    return max(0.05, 100 * 20e-9 * baud / 10)
+RX_SKEW_PCT = 2.0            # RX: also receive with the source 2 % slow and 2 % fast
+
+
+def sweep_rates():
+    """UART_SWEEP: unset = SWEEP_CI, 'full' = SWEEP_FULL, or a comma list of
+    baud rates (8 bytes each)."""
+    v = os.environ.get("UART_SWEEP", "").strip().lower()
+    if v == "full":
+        return SWEEP_FULL
+    if v:
+        return [(int(float(b)), 8) for b in v.split(",")]
+    return SWEEP_CI
+
+
+async def clk_align(dut, first):
+    """proto_common.bringup starts a new Clock on every call. Several Clocks on
+    one signal whose start times are not a multiple of the period add extra clk
+    edges (seen with the 3rd bringup of one test). The sweep tests therefore
+    call bringup again only at a rising clk edge, so all Clocks have the same
+    phase. ``first``: no clock is running yet in this test."""
+    if not first:
+        await RisingEdge(dut.clk)
+
+
+def divider_error_pct(baud, clkdiv):
+    """Lane baud error from CLKDIV quantisation (8 ticks per bit), + = fast."""
+    return 50e6 / (8 * clkdiv) / baud * 100 - 100
+
+
+def edge_deviation_pct(frames, baud):
+    """Largest |t_edge - k*T| over all edges of all frames, in % of a bit
+    (k = nearest bit boundary after the start edge, T = 1/baud)."""
+    T = 1e12 / baud
+    dev = 0.0
+    for f in frames:
+        for dt in f.edges_ps:
+            k = round(dt / T)
+            dev = max(dev, abs(dt - k * T) / T * 100)
+    return dev
 
 
 def frame_ns(baud):
@@ -299,3 +354,74 @@ async def test_uart_loopback(dut):
         dut._log.info(f"loopback {baud} Bd: {n} bytes ok, line baud error {sink.baud_error_pct():+.4f} %")
         sink.stop()
         wire.cancel()
+
+
+# ---------------------------------------------------------------------------
+# Baud sweep
+# ---------------------------------------------------------------------------
+@cocotb.test()
+async def test_uart_sweep_tx(dut):
+    """uart_tx across the baud sweep: data, framing, measured baud error
+    (least squares over all edges) within max_div_dev_pct of the CLKDIV
+    prediction and <= 2 %, every edge within MAX_EDGE_DEV_PCT of a bit of its
+    ideal position (divider jitter of the fractional CLKDIV)."""
+    rng = random.Random(SEED + 6)
+    rows = []
+    for baud, n in sweep_rates():
+        dut._log.info(f"TX sweep: {baud} Bd, {n} bytes")
+        sw = Stopwatch()
+        await clk_align(dut, not rows)
+        host = await bringup(dut)
+        img = assemble("uart_tx", {"BAUD": baud})
+        clkdiv = lane_clkdiv(img, TX_LANE)
+        sink = UartSink(SignalBit(dut.uo_out, 0), baud).start()
+        await host.load(img)
+        data = [rng.randrange(256) for _ in range(n)]
+        data[0], data[1] = 0x55, 0x00
+        try:
+            frames = await feed_tx(host, TX_LANE, data, sink, timeout_ns=int(3 * frame_ns(baud) + 100_000))
+        except SimTimeoutError:
+            raise AssertionError(
+                f"{baud} Bd: timeout; line frames {[(f.data, f.errors) for f in sink.frames]}, "
+                f"{sink.glitches} glitches, sent {[hex(b) for b in data]}") from None
+        err, _ = check_tx_frames(sink, frames, data, baud, clkdiv)
+        pred = divider_error_pct(baud, clkdiv)
+        dev = edge_deviation_pct(frames, baud)
+        sink.stop()
+        await host.check_flags_clean(f"{baud} Bd: ")
+        assert abs(err - pred) <= max_div_dev_pct(baud), \
+            f"{baud} Bd: measured baud error {err:+.4f} % vs divider prediction {pred:+.4f} %"
+        assert dev <= MAX_EDGE_DEV_PCT, f"{baud} Bd: an edge is {dev:.2f} % of a bit off its ideal position"
+        rows.append(f"TX {baud:>8} Bd  CLKDIV {clkdiv:9.5f}  divider {pred:+.4f} %  measured {err:+.4f} %  "
+                    f"max edge dev {dev:5.2f} % of a bit  ({n} bytes, {sw.us():.0f} us sim)")
+    dut._log.info("UART TX baud sweep:\n" + "\n".join(rows))
+
+
+@cocotb.test()
+async def test_uart_sweep_rx(dut):
+    """uart_rx across the baud sweep: back-to-back random bytes at the nominal
+    rate, and (rates >= 115200) with the source RX_SKEW_PCT slow and fast."""
+    rng = random.Random(SEED + 7)
+    rows = []
+    first = True
+    for baud, n in sweep_rates():
+        sw = Stopwatch()
+        skews = (0.0, -RX_SKEW_PCT, RX_SKEW_PCT) if baud >= 115200 else (0.0,)
+        for skew in skews:
+            dut._log.info(f"RX sweep: {baud} Bd, source {skew:+} %")
+            await clk_align(dut, first)
+            first = False
+            host, img = await load_rx(dut, baud)
+            src = UartSource(PortBit(dut.ui_in, 0), baud, baud_error_pct=skew)
+            data = [rng.randrange(256) for _ in range(n)]
+            data[0], data[1] = 0x55, 0xAA
+            words = await rx_stream(host, RX_LANE, src, [(b, False) for b in data], baud)
+            assert rx_bytes(words) == data, (f"{baud} Bd {skew:+} %: sent {[hex(b) for b in data]} "
+                                             f"got {[hex(w) for w in words]}")
+            assert await host.rx_empty(RX_LANE), f"{baud} Bd {skew:+} %: extra words"
+            await host.check_flags_clean(f"{baud} Bd {skew:+} %: ")
+        clkdiv = lane_clkdiv(img, RX_LANE)
+        rows.append(f"RX {baud:>8} Bd  CLKDIV {clkdiv:9.5f}  divider {divider_error_pct(baud, clkdiv):+.4f} %  "
+                    f"source skews {', '.join(f'{k:+.0f} %' for k in skews)} ok  ({n} bytes each, "
+                    f"{sw.us():.0f} us sim)")
+    dut._log.info("UART RX baud sweep:\n" + "\n".join(rows))
