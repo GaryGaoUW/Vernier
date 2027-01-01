@@ -64,7 +64,7 @@ jobs:
             if [ -n "$d" ]; then
               echo '```'
               python -c "import json;m=json.load(open('$d/or_metrics_out.json'));[print(k,m[k]) for k in sorted(m) if 'setup' in k or 'hold' in k]"
-              awk '/Startpoint/{c++} c==1' "$d/max.rpt" | head -120
+              awk '/Startpoint/{c++} c==1 && n++<120' "$d/max.rpt"
               echo '```'
             else
               echo "flow did not reach STAMidPNR-3"
