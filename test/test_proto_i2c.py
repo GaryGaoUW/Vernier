@@ -10,6 +10,13 @@ Host command words (from programs/i2c_master.vasm):
   -> each WRITE/READ pushes one word: [8:1] byte seen on SDA, [0] SDA in the
      ACK clock (0 = ACK); [15:9] = 0. For a WRITE [8:1] echoes the byte sent.
 
+Fast mode (400 kHz): the program's timing is 16 ticks per bit with SCL low
+for 8 ticks, so tLOW = 8 / (16 * FSCL) = 1.25 us at FSCL = 400 kHz, below the
+fast-mode minimum of 1.3 us (UM10204 Table 10). test_i2c_fast_mode runs at
+375 kHz (tLOW >= 66 clk = 1.32 us) with all fast-mode limits checked;
+test_i2c_400k_tlow_limit runs at 400 kHz and asserts that tLOW is the only
+parameter the model reports, and by how much.
+
 Run: cd test && make COCOTB_TEST_MODULES=test_proto_i2c SIM_BUILD=sim_build/v3
 """
 
@@ -19,7 +26,7 @@ import cocotb
 
 from cocotb.triggers import First, ReadOnly
 
-from models.i2c import I2cTarget
+from models.i2c import I2cTarget, I2cTiming
 from models.pins import SignalBit, UioBus
 from proto_common import EdgeRecorder, assemble, bringup, now_ns, wait_ns
 
@@ -138,7 +145,7 @@ class OpenDrainMonitor:
         self._t.cancel()
 
 
-async def i2c_setup(dut, sda=8, **target_kw):
+async def i2c_setup(dut, sda=8, fscl=None, **target_kw):
     host = await bringup(dut)
     bus = UioBus.get(dut)
     bus.release_all()
@@ -146,7 +153,12 @@ async def i2c_setup(dut, sda=8, **target_kw):
     target = I2cTarget(dut, scl_pin=sda - 8 + 1, sda_pin=sda - 8, address=ADDR, **target_kw).start()
     odm = OpenDrainMonitor(dut, (sda - 8, sda - 8 + 1))
     scl = EdgeRecorder(SignalBit(dut.uio_bus, sda - 8 + 1))
-    img = assemble("i2c_master", {"SDA": sda} if sda != 8 else None)
+    defs = {}
+    if sda != 8:
+        defs["SDA"] = sda
+    if fscl is not None:
+        defs["FSCL"] = fscl
+    img = assemble("i2c_master", defs or None)
     await host.load(img)
     return host, bus, target, odm, scl
 
@@ -248,3 +260,69 @@ async def test_i2c_random_registers(dut):
         resp = await i2c_run(host, LANE, read_cmds(ADDR, r0, n + 1))
         check_read_resp(resp, ADDR, r0, shadow[r0:r0 + n + 1], f"reg {r0} read: ")
     await i2c_finish(dut, host, bus, target, odm, scl, "random")
+
+
+def scl_phases(scl):
+    """(min tLOW, min tHIGH, min period) in ns from an SCL EdgeRecorder, over
+    SCL pulses shorter than 20 us (bus-idle stretches excluded)."""
+    lows = []
+    for f in scl.fall:
+        r = next((r for r in scl.rise if r > f), None)
+        if r is not None and r - f < 20_000:
+            lows.append(r - f)
+    highs = []
+    for r in scl.rise:
+        f = next((f for f in scl.fall if f > r), None)
+        if f is not None and f - r < 20_000:
+            highs.append(f - r)
+    periods = [b - a for a, b in zip(scl.rise, scl.rise[1:]) if b - a < 20_000]
+    return min(lows), min(highs), min(periods)
+
+
+async def fast_mode_case(dut, fscl, tag):
+    rng = random.Random(SEED + 4)
+    host, bus, target, odm, scl = await i2c_setup(dut, fscl=fscl, timing=I2cTiming.fast())
+    data = [rng.randrange(256) for _ in range(4)]
+    resp = await i2c_run(host, LANE, write_cmds(ADDR, 0x30, data))
+    check_write_resp(resp, [ADDR << 1, 0x30] + data, [0] * 6, f"{tag} write: ")
+    resp = await i2c_run(host, LANE, read_cmds(ADDR, 0x30, 4))
+    check_read_resp(resp, ADDR, 0x30, data, f"{tag} read: ")
+    await wait_ns(50_000)
+    odm.stop()
+    scl.stop()
+    target.stop()
+    assert not odm.errors, f"{tag}: open-drain violations:\n  " + "\n  ".join(odm.errors[:20])
+    assert bus.contention_seen() == 0
+    assert await host.rx_empty(LANE)
+    await host.check_flags_clean(f"{tag}: ")
+    t_low, t_high, period = scl_phases(scl)
+    return target, t_low, t_high, period
+
+
+@cocotb.test()
+async def test_i2c_fast_mode(dut):
+    """FSCL = 375 kHz (CLKDIV 8.332): write + repeated-START read, every
+    fast-mode limit of UM10204 Table 10 checked by the target model."""
+    target, t_low, t_high, period = await fast_mode_case(dut, 375_000, "375 kHz")
+    assert not target.errors, "375 kHz: I2cTarget (fast-mode) errors:\n  " + "\n  ".join(target.errors[:20])
+    dut._log.info(f"I2C fast mode 375 kHz ok: min tLOW {t_low:.0f} ns (>= 1300), min tHIGH "
+                  f"{t_high:.0f} ns (>= 600), f_SCL max {1e6 / period:.1f} kHz (<= 400)")
+
+
+@cocotb.test()
+async def test_i2c_400k_tlow_limit(dut):
+    """FSCL = 400 kHz (CLKDIV 7.8125): data must still be correct, and the only
+    fast-mode violation the model may report is tLOW = 8 ticks = 62..63 clk
+    (1.24-1.26 us < 1.3 us). The SCL period reaches exactly 2.5 us (f_SCL on
+    the 400 kHz limit, allowed). Characterises the limit; it does not pass
+    the program at 400 kHz."""
+    target, t_low, t_high, period = await fast_mode_case(dut, 400_000, "400 kHz")
+    other = [e for e in target.errors if "tLOW" not in e]
+    assert not other, "400 kHz: fast-mode errors other than tLOW:\n  " + "\n  ".join(other[:20])
+    tl = [e for e in target.errors if "tLOW" in e]
+    assert tl, "400 kHz: expected tLOW < 1.3 us violations, none reported"
+    assert 1240 - 1 <= t_low <= 1260 + 1, f"400 kHz: min tLOW {t_low} ns, expected 1240..1260"
+    dut._log.info(f"I2C 400 kHz: {len(tl)} tLOW violations, min tLOW {t_low:.0f} ns "
+                  f"({1300 - t_low:.0f} ns / {100 * (1300 - t_low) / 1300:.1f} % below 1300 ns); "
+                  f"min tHIGH {t_high:.0f} ns (>= 600 ok), f_SCL max {1e6 / period:.1f} kHz "
+                  f"(<= 400 ok); no other fast-mode violation")
