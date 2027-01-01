@@ -28,6 +28,15 @@ jobs:
         shell: bash
         run: pip install -r test/requirements.txt
 
+      - name: Python unit tests (ISS, assembler, host library, calibration)
+        run: python -m pytest -q -p no:cacheprovider test/iss_tests tools/tests tools/calib/tests
+
+      - name: Bus model self-tests
+        run: |
+          cd test
+          make models-selftest
+          python -m cocotb_tools.check_results models_selftest/results.xml
+
       - name: Run tests
         run: |
           cd test
