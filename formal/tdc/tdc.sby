@@ -1,0 +1,31 @@
+# vn_tdc channel (384 taps, free delay-line outputs) against a §6.2 reference.
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 14
+multiclock off
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal vn_cells.v vn_tdc.v
+read -formal cells_free.v
+read -formal tdc_fv.v
+hierarchy -top tdc_fv
+proc -norom
+flatten
+connect -nounset -set m_settle \dut.settle
+connect -nounset -set m_fine_q \dut.fine_q
+prep -top tdc_fv
+
+[files]
+../../src/vn_cells.v
+../../src/vn_tdc.v
+../cells/cells_free.v
+tdc_fv.v
