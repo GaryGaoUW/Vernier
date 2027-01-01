@@ -22,3 +22,5 @@ test/models/__pycache__/
 test/models_selftest/sim_build
 test/models_selftest/results.xml
 __pycache__/
+# Local working notes
+notes/
