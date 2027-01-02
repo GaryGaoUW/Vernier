@@ -13,17 +13,20 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "PL_TARGET_DENSITY_PCT": 60,
+  "//": "Vernier: 65 spreads the core less, which shortens the slow-corner setup path",
+  "//": "(signoff STA trials on the same RTL: 60 -> slow -0.32 ns, 65 -> +1.30 ns).",
+  "PL_TARGET_DENSITY_PCT": 65,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "CLOCK_PERIOD": 20,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "//": "Vernier: template defaults. A 0.2 ns margin (run 7-10) put hold buffers on the",
-  "//": "slow-corner setup path; with the slow default corner fast hold closes at the defaults.",
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "//": "Vernier: fast-corner hold fails at the template defaults 0.1/0.05 (run 11: -0.135 ns,",
+  "//": "27 endpoints); 0.2 puts hold buffers on the slow-corner setup path (-1.43 ns at",
+  "//": "density 65). 0.15/0.15 at density 65: slow setup +0.20, fast hold +0.12 ns.",
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.15,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.15,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
