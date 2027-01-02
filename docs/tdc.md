@@ -108,12 +108,14 @@ tool is `tools/calib/sdf_taps.py`; per-tap data for all corners is in
 
 | Corner | τ rising (min..max) | τ falling (min..max) | 384-tap line | Taps per 20 ns (r/f) | Ring oscillator |
 |--------|---------------------|----------------------|--------------|----------------------|-----------------|
-| slow 1.08 V 125 °C | 117.6 ps (91..238) | 114.6 ps (92..219) | 45.4 ns | 170 / 175 | 118 ns (8.5 MHz) |
-| typ 1.20 V 25 °C | 73.5 ps (57..150) | 71.6 ps (58..134) | 28.4 ns | 272 / 280 | 74 ns (13.5 MHz) |
-| fast 1.32 V −40 °C | 48.7 ps (38..97) | 47.7 ps (39..89) | 18.8 ns | 384 / 384 | 50 ns (19.8 MHz) |
+| slow 1.08 V 125 °C | 119.8 ps (97..308) | 116.6 ps (97..278) | 46.1 ns | 174 / 178 | 113 ns (8.8 MHz) |
+| typ 1.20 V 25 °C | 74.9 ps (60..194) | 72.7 ps (61..169) | 28.8 ns | 273 / 281 | 71 ns (14.1 MHz) |
+| fast 1.32 V −40 °C | 49.5 ps (40..125) | 48.4 ps (40..112) | 19.0 ns | 384 / 384 | 48 ns (20.7 MHz) |
 
-Values are for channel 0; channel 1 is within 1 % of it. The FDLY line (same
-cell) measures 80.2 / 76.3 ps per tap at typical conditions, 30.7 ns in total.
+Values are for channel 0. Channel 1 is 3–4 % faster (typ 71.8 / 70.2 ps, 28.2 ns)
+and more uniform (no tap more than 50 % wider than the mean, max DNL 0.5 LSB). The
+FDLY line (same cell) measures 81.5 / 77.3 ps per tap at typical conditions,
+31.3 ns in total.
 
 What the numbers mean for users:
 
@@ -121,19 +123,19 @@ What the numbers mean for users:
   is non-inverting, so a rising input edge sees the rise delay of every cell and a
   falling edge the fall delay. Calibrate each polarity separately if you need the
   best accuracy; the fine word carries `pol`.
-- **90 % of the taps are within −13 %..+33 % of the mean width.** 6–11 taps per
-  line, those with long wires between neighbouring cells, are more than 50 % wider,
-  up to twice the mean, so the maximum DNL is about 1 LSB. Code-density calibration measures this; the nominal-τ formula
+- **90 % of the taps are within −15 %..+28 % of the mean width.** On channel 0,
+  6–9 taps, those with long wires between neighbouring cells, are more than 50 %
+  wider, up to 2.6 times the mean, so the maximum DNL is about 1.6 LSB. Code-density calibration measures this; the nominal-τ formula
   does not.
 - **The ring oscillator is not locked to `clk`**, so its edges walk across the
   clock period, which is what the code-density method needs. At the fast corner
-  its frequency (19.8 MHz) is close to 2/5 of 50 MHz, so the phase walks slowly and
+  its frequency (20.7 MHz) is close to 2/5 of 50 MHz, so the phase walks slowly and
   a flat histogram needs more edges.
 - **Known limitation at the fast corner.** At 1.32 V and −40 °C the 384-tap line
-  covers 18.4–18.8 ns, less than the 20 ns clock period. An edge that arrives
-  within the last ~1.3 ns before a sampling edge has already left the line and is
-  reported with `nofine` set: about 6–8 % of random-phase edges at 50 MHz. With
-  `clk` ≥ 54 MHz the line spans a full period at every corner. The RTL is frozen,
+  covers 18.5–19.1 ns, less than the 20 ns clock period. An edge that arrives
+  within the last ~1–1.5 ns before a sampling edge has already left the line and
+  is reported with `nofine` set: about 5–8 % of random-phase edges at 50 MHz. With
+  `clk` ≥ 55 MHz the line spans a full period at every corner. The RTL is frozen,
   so this is documented instead of fixed.
 
 ## 5. Accuracy in simulation
