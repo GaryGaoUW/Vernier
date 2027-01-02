@@ -104,6 +104,12 @@ sby_dir() {  # group -> directory holding <group>.sby
   esac
 }
 
+# Compile yosys.wasm into the YoWASP cache once, before the parallel jobs. On a
+# cold cache every process compiles it and rewrites the cache file in place
+# (open "wb"), which truncates the file under processes that already mmapped it
+# (SIGBUS). The retry above stays as a backstop.
+yowasp-yosys -V > /dev/null
+
 N=${#names[@]}
 pids=(); starts=(); results=(); secs=(); tries=()
 for ((i = 0; i < N; i++)); do pids+=(0); starts+=(0); results+=(""); secs+=(0); tries+=(0); done
