@@ -161,8 +161,8 @@ from a hierarchical synthesis (which is 3 % larger than the flattened one):
 | FDLY | 8,700 µm² | 1.7 % |
 | Synchronisers, reset, ring oscillator | 3,500 µm² | 0.7 % |
 
-After place and route, utilisation is 57.3 % (109,269 instances). Timing repair
-added 165,285 µm² of buffers, and the clock tree 21,419 µm²; the design has
+After place and route, utilisation is 55.5 % (109,224 instances). Timing repair
+added 144,054 µm² of buffers, and the clock tree 21,419 µm²; the design has
 4399 flip-flops.
 
 ## 4. Timing closure
@@ -171,15 +171,15 @@ The clock is 50 MHz. Final signoff STA (OpenSTA after parasitic extraction):
 
 | Corner | Setup slack | Hold slack |
 |--------|-------------|------------|
-| slow 1.08 V 125 °C | +1.105 ns | +0.822 ns |
-| typ 1.20 V 25 °C | +8.016 ns | +0.422 ns |
-| fast 1.32 V −40 °C | +12.081 ns | +0.135 ns |
+| slow 1.08 V 125 °C | +0.196 ns | +0.713 ns |
+| typ 1.20 V 25 °C | +7.567 ns | +0.348 ns |
+| fast 1.32 V −40 °C | +11.887 ns | +0.120 ns |
 
 At 60 MHz (the demo board's default project clock) the design meets timing at
-typical conditions, with about +4.7 ns of slack, but not at the slow corner.
+typical conditions, with about +4.2 ns of slack, but not at the slow corner.
 
-Closing timing took eight GDS runs; the debug list in `docs/status.md` §3
-(P1–P8) gives each failure and its fix. The main lessons:
+Closing timing took eight GDS runs, and two more after the last RTL fixes; the
+debug list in `docs/status.md` §3 (P1–P10) gives each failure and its fix. The main lessons:
 
 - **Synthesis.** `SYNTH_STRATEGY AREA 0` avoided the area blow-up of delay-oriented
   ABC scripts (90 % utilisation). Resource sharing had to be disabled: it merged
@@ -188,20 +188,24 @@ Closing timing took eight GDS runs; the debug list in `docs/status.md` §3
   the whole execute cone, and the lane's IMEM read feeding its decoder in the same
   cycle. The prefetch register, RESTART applied at the end of the cone, a
   registered CTRL strobe, and a precomputed clock-divider compare fixed them.
-  `scripts/sta.py` is a liberty-based path ranker used to find these paths without
-  a full GDS run.
+  Late in the project the WAIT pin condition (rotate the IN window, then select a
+  pin) was rewritten to index the pins directly, so the late pin value passes one
+  mux level. `scripts/sta.py` is a liberty-based path ranker used to find these
+  paths without a full GDS run.
 - **Physical design.** The estimated parasitics after global routing were about
   8.6 ns optimistic on weak gates driving long nets. Capping the transition time
   at 1.0 ns, giving the resizer a 2 ns setup margin, and setting the default
   corner to slow (so placement, CTS and repair optimise the corner that fails)
-  closed the gap. `sta.yaml` runs the flow to signoff STA (about 1.5 h instead of
+  closed the gap. The final placement density is 65 % and the hold margin 0.15 ns:
+  at 0.1 ns fast-corner hold fails, at 0.2 ns the hold buffers cost slow-corner
+  setup. `sta.yaml` runs the flow to signoff STA (about 1.5 h instead of
   3.5 h), and several configurations can run in parallel.
 
 ## 5. What we would change
 
 - **A longer TDC line or a higher clock.** At the fast corner the 384-tap line
-  (18.4–18.8 ns) is shorter than the 20 ns period, so ~6–8 % of edges lose their
-  fine code. 420 taps, or a clock of at least 54 MHz, would cover a full period at
+  (18.5–19.1 ns) is shorter than the 20 ns period, so ~5–8 % of edges lose their
+  fine code. 420 taps, or a clock of at least 55 MHz, would cover a full period at
   every corner.
 - **More instruction memory.** 32 words fit four protocols at a time. A
   multi-bank IMEM with one read port per bank, with lanes assigned to banks, would
