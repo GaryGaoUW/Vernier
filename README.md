@@ -17,7 +17,7 @@ a clk/2 source and a ring oscillator.
 ## Status
 
 - **GDS:** passes the Tiny Tapeout flow: harden, gate-level test and precheck.
-  Signoff setup slack is +1.1 ns at the slow corner, +8.0 ns typical. 57 % of the
+  Signoff setup slack is +0.2 ns at the slow corner, +7.6 ns typical. 55 % of the
   8×4 area is used after place and route.
 - **Simulation:** 106 cocotb tests pass on the RTL, among them a random
   RTL-vs-ISS lockstep at 100 % of 382 reachable instruction-coverage bins and a

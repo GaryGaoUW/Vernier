@@ -91,15 +91,15 @@ Details, coverage tables and limits: [verification.md](verification.md).
 
 ## 4. Physical design
 
-- **Timing at 50 MHz:** setup slack +1.1 ns at slow (1.08 V, 125 °C), +8.0 ns
-  typical, +12.1 ns fast; hold is met at all corners.
-- **Area:** 57 % of 8×4 tiles after place and route. Four lanes are 46 % of the
+- **Timing at 50 MHz:** setup slack +0.2 ns at slow (1.08 V, 125 °C), +7.6 ns
+  typical, +11.9 ns fast; hold is met at all corners.
+- **Area:** 55 % of 8×4 tiles after place and route. Four lanes are 46 % of the
   cell area, the two TDCs 31 %.
 - **Hand-built delay lines:** 1247 buffer and delay cells, dont-touch, with SDC
-  false paths. Post-layout tap delays from the signoff SDF: 73 ps typical, 49 ps
-  fast, 118 ps slow.
+  false paths. Post-layout tap delays from the signoff SDF: 75 ps typical, 50 ps
+  fast, 120 ps slow.
 
-Closing timing took eight GDS runs. Each failure, its root cause and its fix is in
+Closing timing took eight GDS runs, and two more after the last RTL fixes. Each failure, its root cause and its fix is in
 the debug list ([status.md](status.md) §3). Two tools came out of that work: a
 liberty-based path ranker (`scripts/sta.py`) and a CI job that runs the flow to
 signoff STA with configuration overrides, several in parallel.
@@ -121,8 +121,8 @@ Datasheet page for the shuttle: [info.md](info.md).
 - **IMEM is 32 words,** shared by all lanes, so about four protocols fit at a time.
   A 64-word, 5-port flop IMEM did not route.
 - **Fast corner TDC gap.** At the fast corner (1.32 V, −40 °C) the 384-tap line is
-  shorter than the clock period, so about 6–8 % of edges lose their fine code at
-  50 MHz. A clock of at least 54 MHz removes the gap.
+  shorter than the clock period, so about 5–8 % of edges lose their fine code at
+  50 MHz. A clock of at least 55 MHz removes the gap.
 - **60 MHz.** The demo board's default 60 MHz meets timing at typical conditions
   only. 50 MHz is signed off at all corners.
 - **I2C at exactly 400 kHz.** The 9-instruction program misses tLOW by 60 ns; it is
