@@ -20,11 +20,16 @@
 # PASS is reported as XPASS, which counts as a failure of the suite so the
 # table gets updated.
 #
+# A job that ends in ERROR because a tool process was killed by a signal
+# (YoWASP/wasmtime crashes with SIGBUS now and then on CI runners) is
+# restarted, at most FORMAL_RETRIES times (default 2).
+#
 # Exit status: 0 only if every selected job has its expected result.
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 
 JOBS_MAX=4
+RETRIES=${FORMAL_RETRIES:-2}
 LIST=0
 SEL=()
 while [ $# -gt 0 ]; do
@@ -100,8 +105,8 @@ sby_dir() {  # group -> directory holding <group>.sby
 }
 
 N=${#names[@]}
-pids=(); starts=(); results=(); secs=()
-for ((i = 0; i < N; i++)); do pids+=(0); starts+=(0); results+=(""); secs+=(0); done
+pids=(); starts=(); results=(); secs=(); tries=()
+for ((i = 0; i < N; i++)); do pids+=(0); starts+=(0); results+=(""); secs+=(0); tries+=(0); done
 next=0
 running=0
 t0=$(date +%s)
@@ -143,8 +148,16 @@ while [ $next -lt $N ] || [ $running -gt 0 ]; do
     if ! kill -0 "$pid" 2>/dev/null; then
       wait "$pid" 2>/dev/null || true
       st="ERROR"
-      f="$WORK/${name%%:*}_${name##*:}/status"
-      if [ -f "$f" ]; then st=$(awk '{print $1; exit}' "$f"); fi
+      d="$WORK/${name%%:*}_${name##*:}"
+      if [ -f "$d/status" ]; then st=$(awk '{print $1; exit}' "$d/status"); fi
+      if [ "$st" = "ERROR" ] && [ "${tries[$i]}" -lt "$RETRIES" ] &&
+         grep -q 'returncode=-[0-9]' "$d/logfile.txt" 2>/dev/null; then
+        tries[$i]=$((tries[$i] + 1))
+        running=$((running - 1))
+        echo "[$(($(date +%s) - t0))s] retry $name (tool killed by a signal, attempt $((tries[$i] + 1)))"
+        start_job $i
+        continue
+      fi
       finish_job $i "$st"
     elif [ $(($(date +%s) - starts[$i])) -gt "${timeouts[$i]}" ]; then
       kill -TERM -- "-$pid" 2>/dev/null || true
