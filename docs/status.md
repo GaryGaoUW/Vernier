@@ -20,17 +20,17 @@ verification strategy (the schedule section there is out of date; IMEM is 32 wor
 
 ## 2. GDS result
 
-Passing since commit dada805 (harden, gl_test, viewer and precheck).
+Passing on commit ed95ee7, tag `rtl-freeze` (harden, gl_test, viewer and precheck).
 
 | Corner | Setup WS | Hold WS |
 |--------|----------|---------|
-| slow 1.08 V 125 °C | +1.105 ns | +0.822 ns |
-| typ 1.20 V 25 °C | +8.016 ns | +0.422 ns |
-| fast 1.32 V −40 °C | +12.081 ns | +0.135 ns |
+| slow 1.08 V 125 °C | +0.196 ns | +0.713 ns |
+| typ 1.20 V 25 °C | +7.567 ns | +0.348 ns |
+| fast 1.32 V −40 °C | +11.887 ns | +0.120 ns |
 
 0 setup/hold violations, Magic DRC 0, LVS clean, antenna check pass; utilization
-57.3 %, 109 269 instances. Remaining warnings: max slew (against the 1.0 ns design cap,
-below the 2.5 ns library limit) and 2 max-cap nets.
+55.5 %, 109 224 instances. Remaining warnings: max slew (against the 1.0 ns design cap,
+below the 2.5 ns library limit) and 1 max-cap net.
 
 ## 3. Debug list
 
@@ -48,6 +48,8 @@ Issues found during development, with root cause and fix.
 | P6 | Signoff setup slow −6.5 ns | Host write decode → RESTART → whole execute cone in one cycle | RESTART applied at the end of the cone; registered CTRL strobe; lane divider compare precomputed; forced instruction loaded into `ir` |
 | P7 | Signoff setup slow −4.9 ns, hold fast −0.08 ns, while post-GRT STA showed +3.7 ns | Parasitics estimated from global routes ~8.6 ns optimistic on weak gates driving long nets (e.g. 0.19 pF estimated vs 0.27 pF extracted, 4.7 ns slew) | `MAX_TRANSITION_CONSTRAINT` 1.0 ns, resizer setup margin 2.0 ns, hold margin 0.2 ns |
 | P8 | Signoff setup still failing at slow corner only | Placement, CTS and resizer optimised around the typ default corner | `DEFAULT_CORNER` slow (a variant with tighter slew/margins but typ default corner still failed: −1.09 ns) |
+| P9 | Signoff setup slow −3.1 ns after the R6/R7 fixes | Path from the pin synchroniser through the WAIT pin condition (rotate of the IN window, then a 16:1 mux), stall, next PC and the IMEM read mux; five config-only variants stayed negative (best −1.25 ns) | WAIT pin indexed directly as `pins_in[IN_BASE + idx]` (same function, one mux level for the late pin value) |
+| P10 | Fast hold −0.135 ns (27 endpoints) with template hold margins; hold margin 0.2 ns gave slow setup −1.4 ns | Too little hold margin leaves fast-corner reg-to-reg paths short; too much puts hold buffers on the slow-corner setup path | `PL_TARGET_DENSITY_PCT` 65 (slow setup −0.32 → +1.30 ns) and hold margins 0.15 ns: slow setup +0.196 ns, fast hold +0.120 ns |
 
 ### RTL and specification
 
