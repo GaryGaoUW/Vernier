@@ -210,6 +210,7 @@ module vn_lane #(
   wire [4:0] nb = thr16(f5);  // bit count 1..16
 
   wire [15:0] in_pins = rotr(pins_in, in_base);
+  wire [3:0] in_idx = in_base + ir[3:0];  // WAIT pin index (ir = w, see below)
 
   // side-set / delay split (§4.5)
   wire [4:0] side_bits = sdf >> (3'd5 - side_count);
@@ -309,7 +310,10 @@ module vn_lane #(
       4'd1: begin
         case (w[9:7])
           3'd0: cond = (pins_in[w[3:0]] == w[10]);
-          3'd1: cond = (in_pins[w[3:0]] == w[10]);
+          // in_pins[idx] == pins_in[(IN_BASE + idx) mod 16]: index the pins
+          // directly (the index comes from ir and a config register, early) so
+          // the late pin value passes one 16:1 mux instead of a rotate + mux
+          3'd1: cond = (pins_in[in_idx] == w[10]);
           3'd2: begin
             cond = (evt[w[2:0]] == w[10]);
             if (cond && w[10]) evt_clr[w[2:0]] = 1'b1;
